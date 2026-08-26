@@ -1,0 +1,17 @@
+server:
+  base_url: "http://localhost:8080"
+  port: "8080"
+
+log:
+  level: "info"
+
+version:
+  major: 1
+  minor: 0
+  patch: 0
+  api: 1
+
+service:
+  alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+  max_attempts: 5
+  code_length: 6

@@ -1,0 +1,38 @@
+# Binaries
+# Unix binaries have no extension, so they are listed by name.
+# Prefer `go build -o bin/api ./cmd/api` so /bin/ covers everything.
+/bin/
+/api
+/onboarding
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Test and coverage output
+*.test
+*.out
+coverage.html
+
+# Go workspace files — local only, never shared
+go.work
+go.work.sum
+
+# Secrets and local overrides.
+# internal/config/config.yaml IS committed: it holds defaults, not secrets.
+.env
+.env.local
+config.local.yaml
+
+# Personal learning notes — not part of the deliverable
+learning/
+
+# macOS
+.DS_Store
+
+# Editors
+.idea/
+.vscode/
+
+# NOTE: go.mod and go.sum are intentionally NOT ignored.
+# go.sum holds the checksums that make builds reproducible and verifiable.
