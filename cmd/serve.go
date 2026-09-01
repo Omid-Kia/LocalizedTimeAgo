@@ -1,0 +1,134 @@
+package cmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v4/middleware"
+	"github.com/sirupsen/logrus"
+	"github.com/spf13/cobra"
+	"onboarding.snapp.tech/onboarding/internal/handler"
+	"onboarding.snapp.tech/onboarding/internal/repository"
+	"onboarding.snapp.tech/onboarding/internal/service"
+)
+
+var port int
+
+const shutdownTimeout = 10 * time.Second
+
+var serveCmd = &cobra.Command{
+	Use:   "serve",
+	Short: "start http server",
+	Long:  "Start http server",
+	RunE:  runServe,
+}
+
+func init() {
+	serveCmd.Flags().IntVarP(&port, "port", "p", 0, "port to listen")
+	rootCmd.AddCommand(serveCmd)
+}
+
+func runServe(cmd *cobra.Command, _ []string) error {
+	if cmd.Flags().Changed("port") {
+		logrus.WithFields(logrus.Fields{
+			"config_port": cfg.Server.Port,
+			"flag_port":   port,
+		}).Debug("port overridden by --port")
+		cfg.Server.Port = port
+	}
+
+	repo := repository.NewURLRepo()
+	svc := service.NewURLService(repo, cfg.Service)
+	urlHandler := handler.NewURLHandler(svc, cfg.Server.BaseURL)
+	server := newServer(urlHandler)
+
+	serverError := make(chan error, 1)
+
+	go func() {
+		addr := fmt.Sprintf(":%d", cfg.Server.Port)
+		logrus.WithField("port", cfg.Server.Port).Info("starting on port")
+		if err := server.Start(addr); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverError <- err
+		}
+	}()
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
+
+	select {
+	case srvErr := <-serverError:
+		return fmt.Errorf("start server on port %d with error %w", cfg.Server.Port, srvErr)
+	case sig := <-quit:
+		logrus.WithField("signal", sig.String()).Info("shutdown signal received")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.Server.ShutdownTimeout)*time.Second)
+	defer cancel()
+	if err := server.Shutdown(ctx); err != nil {
+		return fmt.Errorf("graceful shutdown: %w", err)
+	}
+	logrus.Info("server stopped")
+	return nil
+}
+
+func newServer(handler *handler.URLHandler) *echo.Echo {
+	e := echo.New()
+
+	e.Use(middleware.RequestID())
+	e.Use(requestLogger())
+	e.Use(middleware.Recover())
+
+	e.GET("/health", func(c echo.Context) error {
+		return c.JSON(http.StatusOK, map[string]string{"status": "success"})
+	})
+
+	api := e.Group("/api")
+	version := api.Group(fmt.Sprintf("/v%d", cfg.Version.API))
+	urls := version.Group("/urls")
+	urls.POST("", handler.Create)
+	e.GET("/:code", handler.Redirect)
+	return e
+}
+
+func requestLogger() echo.MiddlewareFunc {
+	return middleware.RequestLoggerWithConfig(middleware.RequestLoggerConfig{
+		LogStatus:    true,
+		LogRemoteIP:  true,
+		LogURI:       true,
+		LogMethod:    true,
+		LogUserAgent: true,
+		LogError:     true,
+		LogRequestID: true,
+		HandleError:  true,
+		LogValuesFunc: func(c echo.Context, v middleware.RequestLoggerValues) error {
+			entry := logrus.WithFields(logrus.Fields{
+				"method":     v.Method,
+				"uri":        v.URI,
+				"status":     v.Status,
+				"latency_ms": v.Latency.Milliseconds(),
+				"remote_ip":  v.RemoteIP,
+				"user_agent": v.UserAgent,
+				"request_id": v.RequestID,
+			})
+			if v.Error != nil {
+				entry = entry.WithError(v.Error)
+			}
+			switch v.Status / 100 {
+			case 5:
+				entry.Error("request failed")
+			case 4:
+				entry.Warn("client error")
+			default:
+				entry.Info("request")
+			}
+			return nil
+		},
+	})
+}

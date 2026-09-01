@@ -1,6 +1,7 @@
 server:
   base_url: "http://localhost:8080"
-  port: "8080"
+  port: 8080
+  shutdown_timeout: 10
 
 log:
   level: "info"

@@ -17,8 +17,9 @@ type Config struct {
 }
 
 type ServerConfig struct {
-	Port    string `mapstructure:"port"`
-	BaseURL string `mapstructure:"base_url"`
+	Port            int    `mapstructure:"port"`
+	BaseURL         string `mapstructure:"base_url"`
+	ShutdownTimeout int    `mapstructure:"shutdown_timeout"`
 }
 
 type LogConfig struct {
@@ -41,9 +42,12 @@ type ServiceConfig struct {
 func Load() (*Config, error) {
 	v := viper.New()
 
-	v.SetDefault("server.port", "8080")
+	v.SetDefault("server.port", 8080)
 	v.SetDefault("server.base_url", "http://localhost:8080")
+	v.SetDefault("server.shutdown_timeout", 10)
+
 	v.SetDefault("log.level", "info")
+
 	v.SetDefault("version.api", 1)
 	v.SetDefault("version.major", 1)
 	v.SetDefault("version.minor", 0)
@@ -83,8 +87,8 @@ func Load() (*Config, error) {
 func (c *Config) validate() error {
 	var errs []error
 
-	if c.Server.Port == "" {
-		errs = append(errs, errors.New("server.port must not be empty"))
+	if c.Server.Port < 1 || c.Server.Port > 65535 {
+		errs = append(errs, errors.New("server.port must be between 1 and 65535"))
 	}
 	if c.Server.BaseURL == "" {
 		errs = append(errs, errors.New("server.base_url must not be empty"))
