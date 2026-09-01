@@ -32,7 +32,6 @@ var serveCmd = &cobra.Command{
 
 func init() {
 	serveCmd.Flags().IntVarP(&port, "port", "p", 0, "port to listen")
-	rootCmd.AddCommand(serveCmd)
 }
 
 func runServe(cmd *cobra.Command, _ []string) error {
@@ -84,6 +83,7 @@ func newServer(handler *handler.URLHandler) *echo.Echo {
 	e.Use(middleware.RequestID())
 	e.Use(requestLogger())
 	e.Use(middleware.Recover())
+	e.Use(middleware.log)
 
 	e.GET("/health", func(c echo.Context) error {
 		return c.JSON(http.StatusOK, map[string]string{"status": "success"})

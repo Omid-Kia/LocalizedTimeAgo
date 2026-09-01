@@ -30,6 +30,11 @@ func init() {
 		initConfig()
 		setupLogger(cfg.Log.Level)
 	})
+	registerCommands()
+}
+
+func registerCommands() {
+	rootCmd.AddCommand(serveCmd)
 }
 
 func initConfig() {
