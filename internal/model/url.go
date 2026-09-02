@@ -1,6 +1,6 @@
 package model
 
 type URLModel struct {
-	Code    string
-	LongURL string
+	Code    string `gorm:"code"`
+	LongURL string `gorm:"long_url"`
 }
