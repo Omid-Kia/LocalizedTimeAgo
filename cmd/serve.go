@@ -21,8 +21,6 @@ import (
 
 var port int
 
-const shutdownTimeout = 10 * time.Second
-
 var serveCmd = &cobra.Command{
 	Use:   "serve",
 	Short: "start http server",
@@ -83,7 +81,6 @@ func newServer(handler *handler.URLHandler) *echo.Echo {
 	e.Use(middleware.RequestID())
 	e.Use(requestLogger())
 	e.Use(middleware.Recover())
-	e.Use(middleware.log)
 
 	e.GET("/health", func(c echo.Context) error {
 		return c.JSON(http.StatusOK, map[string]string{"status": "success"})
