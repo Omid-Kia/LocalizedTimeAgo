@@ -25,6 +25,21 @@ func buildDsn(cfg config.DatabaseConfig) string {
 	)
 }
 
+// This func wraps a DSN value in single quotes and escapes any quote or backslash
+// inside it.
+//
+// libpq skips whitespace after '=' before reading a value, so an unquoted empty
+// password makes it swallow the NEXT key/value pair instead:
+//
+//	password= dbname=shortener   →  password becomes "dbname=shortener",
+//	                                dbname is never set at all
+//
+// An empty password is legitimate (local trust authentication), and validate()
+// deliberately allows it — so this is a state the config permits and the DSN
+// must survive. Values containing spaces break the same way.
+//
+// Backslashes are escaped before quotes, otherwise the backslashes inserted for
+// the quotes would themselves be escaped a second time.
 func replace(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `'`, `'\`)
@@ -33,9 +48,9 @@ func replace(s string) string {
 
 // This function first
 func Open(ctx context.Context, cfg config.DatabaseConfig) (*gorm.DB, error) {
-	// First using gprm's postgres driver, we create a postgres gorm dialector which is responsible for translating gorm dialect into postgres's
+	// First using gorm's postgres driver, we create a postgres gorm dialector which is responsible for translating gorm dialect into postgres's
 	// Then we open a gorm db connection on top of that dialector
-	gormDB, err := gorm.Open(postgres.Open(buildDsn(cfg)), &gorm.Config{})
+	gormDB, err := gorm.Open(postgres.Open(buildDsn(cfg)), &gorm.Config{TranslateError: true})
 	if err != nil {
 		return nil, fmt.Errorf("error dsn %w", err)
 	}
@@ -61,11 +76,13 @@ func Open(ctx context.Context, cfg config.DatabaseConfig) (*gorm.DB, error) {
 }
 
 func Close(db *gorm.DB) {
+	// retreives the database
 	gormDB, err := db.DB()
 	if err != nil {
 		logrus.WithError(err).Error("error retreiving db while trying to close")
 		return
 	}
+	// Closes connection to database
 	if err := gormDB.Close(); err != nil {
 		logrus.WithError(err).Error("error closing db")
 	}

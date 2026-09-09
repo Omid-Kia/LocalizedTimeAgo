@@ -25,7 +25,7 @@ var (
 
 var _ URLRepository = (*MemoryURLRepo)(nil)
 
-func NewURLRepo() *MemoryURLRepo {
+func NewURLMemoryRepo() *MemoryURLRepo {
 	return &MemoryURLRepo{urls: make(map[string]model.URLModel)}
 }
 

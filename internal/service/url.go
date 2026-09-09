@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"onboarding.snapp.tech/onboarding/internal/config"
 	"onboarding.snapp.tech/onboarding/internal/model"
@@ -41,7 +42,8 @@ func (s *URLService) Shorten(ctx context.Context, longURL string) (model.URLMode
 		if err != nil {
 			return model.URLModel{}, fmt.Errorf("error generating code: %w", err)
 		}
-		u := model.URLModel{Code: code, LongURL: longURL}
+		now := time.Now()
+		u := model.URLModel{Code: code, LongURL: longURL, CreatedAt: now}
 		err = s.repo.Save(ctx, u)
 		switch {
 		case errors.Is(err, repository.ErrExists):

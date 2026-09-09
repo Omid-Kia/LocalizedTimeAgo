@@ -11,6 +11,7 @@ import (
 	"github.com/labstack/echo/v4/middleware"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
+	"onboarding.snapp.tech/onboarding/internal/db"
 	"onboarding.snapp.tech/onboarding/internal/handler"
 	"onboarding.snapp.tech/onboarding/internal/repository"
 	"onboarding.snapp.tech/onboarding/internal/service"
@@ -37,13 +38,18 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		}).Debug("port overridden by --port")
 		cfg.Server.Port = port
 	}
-	repo := repository.NewURLRepo()
+	ctx := cmd.Context()
+
+	gormDB, err := db.Open(ctx, cfg.Database)
+	if err != nil {
+		logrus.WithError(err).Error("error opening database connection")
+		ctx.Done()
+	}
+	repo := repository.NewURLRepo(gormDB)
 	svc := service.NewURLService(repo, cfg.Service)
 	urlHandler := handler.NewURLHandler(svc, cfg.Server.BaseURL)
 
 	server := newServer(urlHandler)
-
-	ctx := cmd.Context()
 
 	serverError := make(chan error, 1)
 
@@ -67,6 +73,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.Server.ShutdownTimeout)*time.Second)
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
+		db.Close(gormDB)
 		return fmt.Errorf("graceful shutdown: %w", err)
 	}
 	logrus.Info("server stopped")
