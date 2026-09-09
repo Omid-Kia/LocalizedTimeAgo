@@ -5,9 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -40,11 +37,13 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		}).Debug("port overridden by --port")
 		cfg.Server.Port = port
 	}
-
 	repo := repository.NewURLRepo()
 	svc := service.NewURLService(repo, cfg.Service)
 	urlHandler := handler.NewURLHandler(svc, cfg.Server.BaseURL)
+
 	server := newServer(urlHandler)
+
+	ctx := cmd.Context()
 
 	serverError := make(chan error, 1)
 
@@ -56,19 +55,18 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		}
 	}()
 
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
-
+	// Signal notification comes from upperhand ctx which is created in root execute and passed in cmd so we don't need to observe signal notify here, it gets embeded inside that context and when passed around, here it will be received
 	select {
 	case srvErr := <-serverError:
 		return fmt.Errorf("start server on port %d with error %w", cfg.Server.Port, srvErr)
-	case sig := <-quit:
-		logrus.WithField("signal", sig.String()).Info("shutdown signal received")
+	case <-ctx.Done():
+		logrus.Info("shutdown signal received")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.Server.ShutdownTimeout)*time.Second)
+	// shutdownCtx must be different contex from upperhand context because when that context gets cancelled or done, it is dead and cannot be observed here
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.Server.ShutdownTimeout)*time.Second)
 	defer cancel()
-	if err := server.Shutdown(ctx); err != nil {
+	if err := server.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("graceful shutdown: %w", err)
 	}
 	logrus.Info("server stopped")
