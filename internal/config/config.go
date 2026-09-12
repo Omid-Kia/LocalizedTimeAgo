@@ -11,11 +11,12 @@ import (
 )
 
 type Config struct {
-	Server   ServerConfig   `mapstructure:"server"`
-	Log      LogConfig      `mapstructure:"log"`
-	Version  VersionConfig  `mapstructure:"version"`
-	Service  ServiceConfig  `mapstructure:"service"`
-	Database DatabaseConfig `mapstructure:"database"`
+	Server      ServerConfig   `mapstructure:"server"`
+	Log         LogConfig      `mapstructure:"log"`
+	Version     VersionConfig  `mapstructure:"version"`
+	Service     ServiceConfig  `mapstructure:"service"`
+	Database    DatabaseConfig `mapstructure:"database"`
+	CacheConfig CacheConfig    `mapstructure:"cache"`
 }
 
 type ServerConfig struct {
@@ -54,6 +55,16 @@ type DatabaseConfig struct {
 	PingTimeout     int    `mapstructure:"ping_timeout"`
 }
 
+type CacheConfig struct {
+	Enabled     bool   `mapstructure:"enabled"`
+	Addr        string `mapstructure:"addr"`
+	Port        int    `mapstructure:"port"`
+	DB          int    `mapstructure:"db"`
+	TTL         int    `mapstructure:"ttl"`
+	PingTimeout int    `mapstructure:"ping_timeout"`
+	Password    string `mapstructure:"password"`
+}
+
 func Load() (*Config, error) {
 	v := viper.New()
 
@@ -82,6 +93,14 @@ func Load() (*Config, error) {
 	v.SetDefault("database.max_idle_conns", 5)
 	v.SetDefault("database.conn_max_lifetime", 300)
 	v.SetDefault("database.ping_timeout", 5)
+
+	v.SetDefault("cache.enabled", true)
+	v.SetDefault("cache.addr", "localhost")
+	v.SetDefault("cache.port", 6379)
+	v.SetDefault("cache.db", 0)
+	v.SetDefault("cache.ttl", 3600)
+	v.SetDefault("cache.ping_timeout", 5)
+	v.SetDefault("cache.password", "")
 
 	v.SetConfigName("config")
 	v.SetConfigType("yaml")
@@ -194,5 +213,22 @@ func (c *Config) validate() error {
 		errs = append(errs, fmt.Errorf("database.conn_max_lifetime must be positive, got %d", c.Database.ConnMaxLifetime))
 	}
 
+	if c.CacheConfig.Enabled {
+		if c.CacheConfig.Addr == "" {
+			errs = append(errs, fmt.Errorf("cache.addr must not be empt"))
+		}
+		if c.CacheConfig.Port < 1 || c.CacheConfig.Port > 65535 {
+			errs = append(errs, fmt.Errorf("invalid port %d", c.CacheConfig.Port))
+		}
+		if c.CacheConfig.DB < 0 || c.CacheConfig.DB >= 15 {
+			errs = append(errs, fmt.Errorf("invalid db %d", c.CacheConfig.DB))
+		}
+		if c.CacheConfig.TTL <= 0 {
+			errs = append(errs, fmt.Errorf("invalid ttl %d", c.CacheConfig.TTL))
+		}
+		if c.CacheConfig.PingTimeout <= 0 {
+			errs = append(errs, fmt.Errorf("invalid ping timeout %d", c.CacheConfig.PingTimeout))
+		}
+	}
 	return errors.Join(errs...)
 }
