@@ -12,20 +12,23 @@ import (
 )
 
 func Open(ctx context.Context, cfg config.CacheConfig) (*redis.Client, error) {
-	redis := redis.NewClient(&redis.Options{
-		Addr:     cfg.Addr,
+	addr := fmt.Sprintf("%s:%d", cfg.Addr, cfg.Port)
+	rds := redis.NewClient(&redis.Options{
+		Addr:     addr,
 		Password: cfg.Password,
 		DB:       cfg.DB,
 	})
-	pingCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.PingTimeout))
+	pingCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.PingTimeout)*time.Second)
 	defer cancel()
-	if err := redis.Ping(pingCtx).Err(); err != nil {
-		if closeErr := redis.Close(); closeErr != nil {
+	if err := rds.Ping(pingCtx).Err(); err != nil {
+		if closeErr := rds.Close(); closeErr != nil {
+			logrus.WithError(errors.Join(err, closeErr)).Error("error closing redis connection while pinging")
 			return nil, errors.Join(err, closeErr)
 		}
+		logrus.WithError(err).Error("error pinging redis")
 		return nil, fmt.Errorf("error pinging redis %w", err)
 	}
-	return redis, nil
+	return rds, nil
 }
 
 func Close(c *redis.Client) {

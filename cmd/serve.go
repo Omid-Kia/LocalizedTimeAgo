@@ -11,6 +11,7 @@ import (
 	"github.com/labstack/echo/v4/middleware"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
+	"onboarding.snapp.tech/onboarding/internal/cache"
 	"onboarding.snapp.tech/onboarding/internal/db"
 	"onboarding.snapp.tech/onboarding/internal/handler"
 	"onboarding.snapp.tech/onboarding/internal/repository"
@@ -42,10 +43,26 @@ func runServe(cmd *cobra.Command, _ []string) error {
 
 	gormDB, err := db.Open(ctx, cfg.Database)
 	if err != nil {
-		logrus.WithError(err).Error("error opening database connection")
-		ctx.Done()
+		// Postgres is the source of truth, so a failure here is fatal. Returning
+		// the error lets Cobra print it and exit non-zero, which is what a
+		// supervisor needs to see. ctx.Done() only hands back a channel: calling
+		// it cancels nothing, and receiving on it blocks until SIGINT.
+		return fmt.Errorf("open database: %w", err)
 	}
-	repo := repository.NewURLRepo(gormDB)
+	defer db.Close(gormDB)
+
+	var repo repository.URLRepository = repository.NewURLRepo(gormDB)
+	if cfg.CacheConfig.Enabled {
+		ch, err := cache.Open(ctx, cfg.CacheConfig)
+		if err != nil {
+			logrus.WithError(err).Error("error opening cache repo")
+		} else {
+			defer cache.Close(ch)
+			repo = repository.NewRedisURLRepo(repo, ch, cfg.CacheConfig)
+		}
+
+	}
+
 	svc := service.NewURLService(repo, cfg.Service)
 	urlHandler := handler.NewURLHandler(svc, cfg.Server.BaseURL)
 
