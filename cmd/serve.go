@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -63,7 +64,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 
 	}
 
-	svc := service.NewURLService(repo, cfg.Service)
+	svc := service.NewURLService(repo, cfg.Service, service.SystemClock(), rand.Reader)
 	urlHandler := handler.NewURLHandler(svc, cfg.Server.BaseURL)
 
 	server := newServer(urlHandler)

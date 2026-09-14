@@ -1,17 +1,24 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
 	"github.com/sirupsen/logrus"
+	"onboarding.snapp.tech/onboarding/internal/model"
 	"onboarding.snapp.tech/onboarding/internal/repository"
 	"onboarding.snapp.tech/onboarding/internal/service"
 )
 
+type URLShortener interface {
+	Shorten(ctx context.Context, longURL string) (model.URLModel, error)
+	Resolve(ctx context.Context, code string) (model.URLModel, error)
+}
+
 type URLHandler struct {
-	svc     *service.URLService
+	svc     URLShortener
 	baseURL string
 }
 
@@ -35,7 +42,7 @@ type errorData struct {
 	Message string `json:"message"`
 }
 
-func NewURLHandler(svc *service.URLService, baseURL string) *URLHandler {
+func NewURLHandler(svc URLShortener, baseURL string) *URLHandler {
 	return &URLHandler{svc: svc, baseURL: baseURL}
 }
 

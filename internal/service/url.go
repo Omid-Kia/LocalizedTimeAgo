@@ -2,12 +2,11 @@ package service
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"strings"
-	"time"
 
 	"onboarding.snapp.tech/onboarding/internal/config"
 	"onboarding.snapp.tech/onboarding/internal/model"
@@ -15,8 +14,10 @@ import (
 )
 
 type URLService struct {
-	repo repository.URLRepository
-	cfg  config.ServiceConfig
+	repo  repository.URLRepository
+	cfg   config.ServiceConfig
+	clock Clock
+	rand  io.Reader
 }
 
 var (
@@ -24,8 +25,13 @@ var (
 	ErrCodeGeneration = errors.New("could not generate a unique code")
 )
 
-func NewURLService(repo repository.URLRepository, cfg config.ServiceConfig) *URLService {
-	return &URLService{repo: repo, cfg: cfg}
+func NewURLService(repo repository.URLRepository, cfg config.ServiceConfig, clock Clock, rand io.Reader) *URLService {
+	return &URLService{
+		repo:  repo,
+		cfg:   cfg,
+		clock: clock,
+		rand:  rand,
+	}
 }
 
 // This method gets a `longURL` string from handler and return the `URLModel` model after validating url and generating short code
@@ -38,12 +44,11 @@ func (s *URLService) Shorten(ctx context.Context, longURL string) (model.URLMode
 	// In this part, we iterate through max attempts given by us. If a code is generated and doesn't exists in repo, it gets saved in repo and function returns the model and nil
 	// if the code exists, loop continues until `u := model.URLModel{Code: code, LongURL: longURL}` returns no error which means code is unique and is savable in repo
 	for range s.cfg.MaxAttempts {
-		code, err := generateCode(s.cfg.CodeLength, s.cfg.Alphabet)
+		code, err := generateCode(s.cfg.CodeLength, s.cfg.Alphabet, s.rand)
 		if err != nil {
 			return model.URLModel{}, fmt.Errorf("error generating code: %w", err)
 		}
-		now := time.Now()
-		u := model.URLModel{Code: code, LongURL: longURL, CreatedAt: now}
+		u := model.URLModel{Code: code, LongURL: longURL, CreatedAt: s.clock.Now()}
 		err = s.repo.Save(ctx, u)
 		switch {
 		case errors.Is(err, repository.ErrExists):
@@ -115,11 +120,11 @@ func validate(raw string) error {
 // meaningfully change collision odds. Removing it would require rejection
 // sampling — discard any byte >= 256-(256%len(alphabet)) and redraw, so the
 // remaining values divide evenly.
-func generateCode(codeLength int, alphabet string) (string, error) {
-	// Length, not capacity: rand.Read fills up to len(b), so make([]byte, 0, n)
-	// would read zero bytes and return an empty code.
+func generateCode(codeLength int, alphabet string, r io.Reader) (string, error) {
+	// Length, not capacity: ReadFull fills up to len(b), so make([]byte, 0, n)
+	// would read zero bytes and return an empty code
 	b := make([]byte, codeLength)
-	if _, err := rand.Read(b); err != nil {
+	if _, err := io.ReadFull(r, b); err != nil {
 		return "", err
 	}
 	for i := range b {
