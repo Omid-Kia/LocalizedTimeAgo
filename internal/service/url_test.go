@@ -171,6 +171,40 @@ func (s *URLServiceSuite) TestShortenCodeGenerateError() {
 	s.ErrorContains(err, "error generating code")
 }
 
+// TestShortenWithZeroMaxAttempts covers the case where the retry loop body is
+// never entered. Config validation forbids MaxAttempts <= 0 in production, but
+// the service must still fail safely rather than return a zero model with a nil
+// error. Setting s.cfg here is safe because SetupTest rebuilds it per test.
+func (s *URLServiceSuite) TestShortenWithZeroMaxAttempts() {
+	s.cfg.MaxAttempts = 0
+	repo := &testRepo{inner: repository.NewURLMemoryRepo()}
+	svc := s.newService(repo, strings.NewReader(testBytes))
+
+	_, err := svc.Shorten(context.Background(), "https://snapp.ir")
+
+	s.ErrorIs(err, ErrCodeGeneration)
+	s.Zero(repo.calls, "loop body must not run")
+}
+
+// TestShortenPropagatesRepoError covers the `case err != nil` branch: an error
+// that is NOT a collision must be returned immediately, unchanged, without
+// retrying.
+//
+// calls == 1 is the assertion that matters. If the switch is ever rewritten so
+// any error continues the loop, a dead database would burn all five attempts
+// and surface as ErrCodeGeneration — wrong error, five times the load on
+// something already failing.
+func (s *URLServiceSuite) TestShortenPropagatesRepoError() {
+	boom := errors.New("connection reset")
+	repo := &testRepo{errs: []error{boom}, inner: repository.NewURLMemoryRepo()}
+	svc := s.newService(repo, strings.NewReader(testBytes))
+
+	_, err := svc.Shorten(context.Background(), "https://snapp.ir")
+
+	s.ErrorIs(err, boom)
+	s.Equal(1, repo.calls, "a non-collision error must not retry")
+}
+
 func (s *URLServiceSuite) TestResolveReturnsURL() {
 	repo := &testRepo{inner: repository.NewURLMemoryRepo()}
 	svc := s.newService(repo, strings.NewReader(testBytes))
@@ -197,4 +231,13 @@ func (s *URLServiceSuite) TestResolveNotFoundCode() {
 	svc := s.newService(repo, strings.NewReader(testBytes))
 	_, err := svc.Resolve(context.Background(), "random")
 	s.Require().ErrorIs(err, repository.ErrNotFound)
+}
+
+func (s *URLServiceSuite) TestSystemClockReturnsCurrentTime() {
+	before := time.Now()
+	got := SystemClock().Now()
+	after := time.Now()
+
+	s.False(got.Before(before))
+	s.False(got.After(after))
 }
