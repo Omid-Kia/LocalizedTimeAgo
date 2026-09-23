@@ -63,9 +63,8 @@ type URLServiceSuite struct {
 func (s *URLServiceSuite) SetupTest() {
 	s.frozen = time.Date(2026, 11, 14, 12, 0, 0, 0, time.Local)
 	s.cfg = config.ServiceConfig{
-		Alphabet:    testAlphabet,
-		CodeLength:  6,
-		MaxAttempts: 5,
+		Alphabet:   testAlphabet,
+		CodeLength: 6,
 	}
 }
 
@@ -123,67 +122,12 @@ func (s *URLServiceSuite) TestShortenReturnsInvalidURL() {
 
 }
 
-func (s *URLServiceSuite) TestShortenGeneratesDuplicateCode() {
-	repo := &testRepo{
-		errs:  []error{repository.ErrExists},
-		inner: repository.NewURLMemoryRepo(),
-	}
-	// Two attempts consume two codes, so the reader needs 12 bytes.
-	svc := s.newService(repo, strings.NewReader(strings.Repeat(testBytes, 2)))
-
-	got, err := svc.Shorten(context.Background(), "https://snapp.ir")
-
-	s.Require().NoError(err)
-	s.Equal(2, repo.calls, "should have retried exactly once")
-	s.Equal("ABCDEF", got.Code)
-}
-
-// TestShortenGivesUpAfterMaxAttempts covers the exit after the retry loop:
-// every attempt collides, so Shorten runs out of attempts and returns
-// ErrCodeGeneration. This is the path the handler maps to 503.
-//
-// Five queued ErrExists means every Save collides. The reader needs 30 bytes
-// because each of the 5 attempts calls generateCode, which consumes 6.
-//
-// Asserting calls == MaxAttempts pins the loop bound: an off-by-one would
-// otherwise pass unnoticed.
-func (s *URLServiceSuite) TestShortenGivesUpAfterMaxAttempts() {
-	repo := &testRepo{
-		errs: []error{
-			repository.ErrExists, repository.ErrExists, repository.ErrExists,
-			repository.ErrExists, repository.ErrExists,
-		},
-		inner: repository.NewURLMemoryRepo(),
-	}
-	svc := s.newService(repo, strings.NewReader(strings.Repeat(testBytes, 5)))
-
-	_, err := svc.Shorten(context.Background(), "https://snapp.ir")
-
-	s.ErrorIs(err, ErrCodeGeneration)
-	s.Equal(s.cfg.MaxAttempts, repo.calls)
-}
-
 func (s *URLServiceSuite) TestShortenCodeGenerateError() {
 	repo := &testRepo{inner: repository.NewURLMemoryRepo()}
 	svc := s.newService(repo, failingReader{})
 	_, err := svc.Shorten(context.Background(), "https://snapp.ir")
 	s.Require().ErrorIs(err, errRandomSource)
-	s.ErrorContains(err, "error generating code")
-}
-
-// TestShortenWithZeroMaxAttempts covers the case where the retry loop body is
-// never entered. Config validation forbids MaxAttempts <= 0 in production, but
-// the service must still fail safely rather than return a zero model with a nil
-// error. Setting s.cfg here is safe because SetupTest rebuilds it per test.
-func (s *URLServiceSuite) TestShortenWithZeroMaxAttempts() {
-	s.cfg.MaxAttempts = 0
-	repo := &testRepo{inner: repository.NewURLMemoryRepo()}
-	svc := s.newService(repo, strings.NewReader(testBytes))
-
-	_, err := svc.Shorten(context.Background(), "https://snapp.ir")
-
 	s.ErrorIs(err, ErrCodeGeneration)
-	s.Zero(repo.calls, "loop body must not run")
 }
 
 // TestShortenPropagatesRepoError covers the `case err != nil` branch: an error

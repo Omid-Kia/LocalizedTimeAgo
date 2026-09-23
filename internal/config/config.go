@@ -17,6 +17,7 @@ type Config struct {
 	Service     ServiceConfig  `mapstructure:"service"`
 	Database    DatabaseConfig `mapstructure:"database"`
 	CacheConfig CacheConfig    `mapstructure:"cache"`
+	Async       AsyncConfig    `mapstructure:"async"`
 }
 
 type ServerConfig struct {
@@ -37,9 +38,8 @@ type VersionConfig struct {
 }
 
 type ServiceConfig struct {
-	Alphabet    string `mapstructure:"alphabet"`
-	MaxAttempts int    `mapstructure:"max_attempts"`
-	CodeLength  int    `mapstructure:"code_length"`
+	Alphabet   string `mapstructure:"alphabet"`
+	CodeLength int    `mapstructure:"code_length"`
 }
 
 type DatabaseConfig struct {
@@ -65,6 +65,12 @@ type CacheConfig struct {
 	Password    string `mapstructure:"password"`
 }
 
+type AsyncConfig struct {
+	Enabled   bool `mapstructure:"enabled"`
+	Workers   int  `mapstructure:"workers"`
+	QueueSize int  `mapstructure:"queue_size"`
+}
+
 func Load() (*Config, error) {
 	v := viper.New()
 
@@ -79,7 +85,6 @@ func Load() (*Config, error) {
 	v.SetDefault("version.minor", 0)
 	v.SetDefault("version.patch", 0)
 
-	v.SetDefault("service.max_attempts", 5)
 	v.SetDefault("service.code_length", 6)
 	v.SetDefault("service.alphabet", "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
 
@@ -101,6 +106,10 @@ func Load() (*Config, error) {
 	v.SetDefault("cache.ttl", 3600)
 	v.SetDefault("cache.ping_timeout", 5)
 	v.SetDefault("cache.password", "")
+
+	v.SetDefault("async.enabled", true)
+	v.SetDefault("async.workers", 4)
+	v.SetDefault("async.queue_size", 256)
 
 	v.SetConfigName("config")
 	v.SetConfigType("yaml")
@@ -171,9 +180,6 @@ func (c *Config) validate() error {
 	if c.Service.CodeLength <= 0 {
 		errs = append(errs, fmt.Errorf("service.code_length must be positive, got %d", c.Service.CodeLength))
 	}
-	if c.Service.MaxAttempts <= 0 {
-		errs = append(errs, fmt.Errorf("service.max_attempts must be positive, got %d", c.Service.MaxAttempts))
-	}
 
 	if c.Version.API <= 0 {
 		errs = append(errs, fmt.Errorf("version.api must be positive, got %d", c.Version.API))
@@ -228,6 +234,17 @@ func (c *Config) validate() error {
 		}
 		if c.CacheConfig.PingTimeout <= 0 {
 			errs = append(errs, fmt.Errorf("invalid ping timeout %d", c.CacheConfig.PingTimeout))
+		}
+	}
+
+	if c.Async.Enabled {
+		if c.Async.Workers <= 0 {
+			errs = append(errs, fmt.Errorf("async.workers must be positive, got %d", c.Async.Workers))
+		}
+		// Rejected rather than tolerated: make(chan T, 0) is an unbuffered
+		// channel, which would silently undo the buffering decision.
+		if c.Async.QueueSize <= 0 {
+			errs = append(errs, fmt.Errorf("async.queue_size must be positive, got %d", c.Async.QueueSize))
 		}
 	}
 	return errors.Join(errs...)

@@ -53,6 +53,13 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	defer db.Close(gormDB)
 
 	var repo repository.URLRepository = repository.NewURLRepo(gormDB)
+
+	var asyncRepo *repository.AsyncURLRepo
+	if cfg.Async.Enabled {
+		asyncRepo = repository.NewAsyncURLRepo(repo, cfg.Async)
+		asyncRepo.Start()
+		repo = asyncRepo
+	}
 	if cfg.CacheConfig.Enabled {
 		ch, err := cache.Open(ctx, cfg.CacheConfig)
 		if err != nil {
@@ -90,9 +97,24 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	// shutdownCtx must be different contex from upperhand context because when that context gets cancelled or done, it is dead and cannot be observed here
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.Server.ShutdownTimeout)*time.Second)
 	defer cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		db.Close(gormDB)
-		return fmt.Errorf("graceful shutdown: %w", err)
+	shutdownErr := server.Shutdown(shutdownCtx)
+
+	// Drain after the server is down, on both paths: every queued job is a 201
+	// the client already received, so the write is owed. Ordering is
+	// load-bearing — closing the queue while a request is still in flight would
+	// panic that request with "send on closed channel". Bounded by shutdownCtx,
+	// which server.Shutdown has already been spending from, so the whole
+	// shutdown stays inside one shutdown_timeout budget.
+	if asyncRepo != nil {
+		if err := asyncRepo.Stop(shutdownCtx); err != nil {
+			logrus.WithError(err).Error("async queue did not drain before timeout")
+		}
+	}
+
+	// The deferred db.Close runs after this returns, by which point no worker
+	// still holds a connection.
+	if shutdownErr != nil {
+		return fmt.Errorf("graceful shutdown: %w", shutdownErr)
 	}
 	logrus.Info("server stopped")
 	return nil

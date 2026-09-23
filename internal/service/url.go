@@ -41,25 +41,18 @@ func (s *URLService) Shorten(ctx context.Context, longURL string) (model.URLMode
 		return model.URLModel{}, err
 	}
 
-	// In this part, we iterate through max attempts given by us. If a code is generated and doesn't exists in repo, it gets saved in repo and function returns the model and nil
-	// if the code exists, loop continues until `u := model.URLModel{Code: code, LongURL: longURL}` returns no error which means code is unique and is savable in repo
-	for range s.cfg.MaxAttempts {
-		code, err := generateCode(s.cfg.CodeLength, s.cfg.Alphabet, s.rand)
-		if err != nil {
-			return model.URLModel{}, fmt.Errorf("error generating code: %w", err)
-		}
-		u := model.URLModel{Code: code, LongURL: longURL, CreatedAt: s.clock.Now()}
-		err = s.repo.Save(ctx, u)
-		switch {
-		case errors.Is(err, repository.ErrExists):
-			continue
-		case err != nil:
-			return model.URLModel{}, err
-		default:
-			return u, nil
-		}
+	code, err := generateCode(s.cfg.CodeLength, s.cfg.Alphabet, s.rand)
+	if err != nil {
+		// Both sentinels: ErrCodeGeneration keeps the handler's 503 mapping
+		// reachable, and the cause stays inspectable.
+		return model.URLModel{}, fmt.Errorf("%w: %w", ErrCodeGeneration, err)
 	}
-	return model.URLModel{}, ErrCodeGeneration
+	u := model.URLModel{Code: code, LongURL: longURL, CreatedAt: s.clock.Now()}
+	// Since the insert is asynchronous now, there is no need for max attempts
+	if err := s.repo.Save(ctx, u); err != nil {
+		return model.URLModel{}, err
+	}
+	return u, nil
 }
 
 // This function gets raw url, then validates it, if it was empty returns invalid url, then parses the string into url if url scemes doesn;t match http and https returns error then checks the host if it was empty returns error

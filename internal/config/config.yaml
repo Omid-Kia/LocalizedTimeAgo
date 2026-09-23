@@ -14,7 +14,6 @@ version:
 
 service:
   alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-  max_attempts: 5
   code_length: 6
 
 database:
@@ -35,3 +34,8 @@ cache:
   db: 0
   ttl: 3600
   ping_timeout: 5
+
+async:
+  enabled: true
+  workers: 4
+  queue_size: 256
