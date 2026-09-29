@@ -1,0 +1,15 @@
+.env
+.env.local
+.git
+.gitignore
+docs/
+learning/
+bin/
+*.test
+*.out
+coverage.html
+.idea/
+.vscode/
+.DS_Store
+/onboarding
+/api

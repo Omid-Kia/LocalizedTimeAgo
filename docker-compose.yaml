@@ -34,6 +34,41 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+  migrate:
+    build: .
+    image: urlshortener-app
+    container_name: urlshortener-migrate
+    command: ["migrate"]
+    env_file: [.env]
+    environment:
+      APP_DATABASE_HOST: postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+  app:
+    build: .
+    image: urlshortener-app
+    container_name: urlshortener-app
+    ports:
+      - "127.0.0.1:8080:8080"
+    env_file: [.env]
+    environment:
+      APP_DATABASE_HOST: postgres
+      APP_CACHE_ADDR: redis
+      APP_SERVER_BASE_URL: http://localhost:8080
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
 volumes:
   pgdata:
     external: true
