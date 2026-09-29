@@ -1,0 +1,149 @@
+package db
+
+import (
+	"context"
+	"net"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/joho/godotenv"
+	"github.com/stretchr/testify/suite"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+	"onboarding.snapp.tech/onboarding/internal/config"
+)
+
+type DBSuite struct {
+	suite.Suite
+	cfg config.DatabaseConfig
+}
+
+func TestDBSuite(t *testing.T) {
+	suite.Run(t, new(DBSuite))
+}
+
+// SetupSuite loads .env so a bare `go test ./...` can reach the live Postgres
+// without the caller sourcing it first. Best-effort: in CI the file is absent,
+// APP_DATABASE_PASSWORD stays unset, and TestOpenSucceedsLivePostgres skips.
+func (s *DBSuite) SetupSuite() {
+	_ = godotenv.Load("../../.env")
+}
+
+func (s *DBSuite) SetupTest() {
+	s.cfg = config.DatabaseConfig{
+		Host: "localhost", Port: 5432, User: "postgres", Name: "shortener",
+		SSLMode: "disable", Password: "secret",
+		MaxOpenConns: 25, MaxIdleConns: 5, ConnMaxLifetime: 300, PingTimeout: 1,
+	}
+}
+
+func (s *DBSuite) TestReplaceQuoteValues() {
+	cases := map[string]string{
+		`'localhost'`:   "localhost",
+		`'pass word'`:   "pass word",
+		`'back\\slash'`: `back\slash`,
+		`''`:            "",
+		`'pa\'ss'`:      `pa'ss`,
+		`'a\\\'b'`:      `a\'b`,
+	}
+	for k, v := range cases {
+		s.Require().Equal(k, replace(v))
+	}
+}
+
+func (s *DBSuite) TestDSNBuildsSucceeds() {
+	dsn := buildDsn(s.cfg)
+	s.Require().Equal(`host='localhost' port=5432 user='postgres' password='secret' dbname='shortener' sslmode='disable'`, dsn)
+}
+
+func (s *DBSuite) TestDSNBuildEmptyPasswordSuccess() {
+	s.cfg.Password = ""
+	dsn := buildDsn(s.cfg)
+	s.Require().Contains(dsn, `password=''`)
+	s.Require().Contains(dsn, `dbname='shortener'`)
+}
+
+func (s *DBSuite) TestBuildDsnLeavesPortUnquoted() {
+	s.cfg.Port = 6543
+
+	s.Require().Contains(buildDsn(s.cfg), "port=6543")
+}
+
+func (s *DBSuite) TestBuildDsnQuotesValuesWithSpaces() {
+	s.cfg.Password = "some pass"
+
+	s.Require().Contains(buildDsn(s.cfg), `password='some pass'`)
+}
+
+func (s *DBSuite) freePort() int {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	s.Require().NoError(err)
+	port := l.Addr().(*net.TCPAddr).Port
+	s.Require().NoError(l.Close())
+	return port
+}
+
+func (s *DBSuite) postgresAvailable() bool {
+	conn, err := net.DialTimeout("tcp", "127.0.0.1:5432", time.Second)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+func (s *DBSuite) TestOpenFailsWithRandomCode() {
+	s.cfg.Port = s.freePort()
+	gormDB, err := Open(context.Background(), s.cfg)
+	s.Require().Error(err)
+	s.Nil(gormDB)
+}
+
+func (s *DBSuite) TestOpenStopsWhenContextCancelled() {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s.cfg.Host = "127.0.0.1"
+	s.cfg.Port = s.freePort()
+	s.cfg.PingTimeout = 30
+	gormDB, err := Open(ctx, s.cfg)
+	s.Require().Error(err)
+	s.Nil(gormDB)
+}
+
+func (s *DBSuite) newMockGorm() *gorm.DB {
+	sqlDB, _, err := sqlmock.New()
+	s.Require().NoError(err)
+	gormDB, err := gorm.Open(postgres.New(postgres.Config{
+		Conn: sqlDB, PreferSimpleProtocol: true,
+	}), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	s.Require().NoError(err)
+	return gormDB
+}
+
+func (s *DBSuite) TestCloseDoesNotPanic() {
+	gormDB := s.newMockGorm()
+
+	s.NotPanics(func() { Close(gormDB) })
+	s.NotPanics(func() { Close(gormDB) })
+}
+
+func (s *DBSuite) TestOpenSucceedsLivePostgres() {
+	password := os.Getenv("APP_DATABASE_PASSWORD")
+	if !s.postgresAvailable() || password == "" {
+		s.T().Skip("needs postgres on 127.0.0.1:5432 and APP_DATABASE_PASSWORD")
+	}
+	s.cfg.Password = password
+
+	gormDB, err := Open(context.Background(), s.cfg)
+
+	s.Require().NoError(err)
+	s.Require().NotNil(gormDB)
+	defer Close(gormDB)
+
+	sqlDB, err := gormDB.DB()
+	s.Require().NoError(err)
+	s.Equal(25, sqlDB.Stats().MaxOpenConnections, "pool config must be applied")
+}
