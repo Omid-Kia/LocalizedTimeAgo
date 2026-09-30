@@ -11,13 +11,14 @@ import (
 )
 
 type Config struct {
-	Server      ServerConfig   `mapstructure:"server"`
-	Log         LogConfig      `mapstructure:"log"`
-	Version     VersionConfig  `mapstructure:"version"`
-	Service     ServiceConfig  `mapstructure:"service"`
-	Database    DatabaseConfig `mapstructure:"database"`
-	CacheConfig CacheConfig    `mapstructure:"cache"`
-	Async       AsyncConfig    `mapstructure:"async"`
+	Server      ServerConfig    `mapstructure:"server"`
+	Log         LogConfig       `mapstructure:"log"`
+	Version     VersionConfig   `mapstructure:"version"`
+	Service     ServiceConfig   `mapstructure:"service"`
+	Database    DatabaseConfig  `mapstructure:"database"`
+	CacheConfig CacheConfig     `mapstructure:"cache"`
+	Async       AsyncConfig     `mapstructure:"async"`
+	Telemetry   TelemetryConfig `mapstructure:"telemetry"`
 }
 
 type ServerConfig struct {
@@ -71,6 +72,13 @@ type AsyncConfig struct {
 	QueueSize int  `mapstructure:"queue_size"`
 }
 
+type TelemetryConfig struct {
+	Enabled     bool    `mapstructure:"enabled"`
+	Endpoint    string  `mapstructu:"endpoint"`
+	ServiceName string  `mapstructure:"service_name"`
+	SampleRatio float64 `mapstructure:"sample_ratio"`
+}
+
 func Load() (*Config, error) {
 	v := viper.New()
 
@@ -110,6 +118,11 @@ func Load() (*Config, error) {
 	v.SetDefault("async.enabled", true)
 	v.SetDefault("async.workers", 4)
 	v.SetDefault("async.queue_size", 256)
+
+	v.SetDefault("telemetry.enabled", true)
+	v.SetDefault("telemetry.endpoint", "localhost:4317")
+	v.SetDefault("telemetry.service_name", "url-shortener")
+	v.SetDefault("telemetry.sample_ratio", 1.0)
 
 	v.SetConfigName("config")
 	v.SetConfigType("yaml")
@@ -245,6 +258,19 @@ func (c *Config) validate() error {
 		// channel, which would silently undo the buffering decision.
 		if c.Async.QueueSize <= 0 {
 			errs = append(errs, fmt.Errorf("async.queue_size must be positive, got %d", c.Async.QueueSize))
+		}
+	}
+
+	if c.Telemetry.Enabled {
+		if c.Telemetry.Endpoint == "" {
+			errs = append(errs, errors.New("telemetry.endpoint must not be empty"))
+		}
+		if c.Telemetry.ServiceName == "" {
+			errs = append(errs, errors.New("telemetry.service_name must not be empty"))
+		}
+		// Zero would record nothing while looking configured; above one is meaningless.
+		if c.Telemetry.SampleRatio <= 0 || c.Telemetry.SampleRatio > 1 {
+			errs = append(errs, fmt.Errorf("telemetry.sample_ratio must be between 0 and 1, got %v", c.Telemetry.SampleRatio))
 		}
 	}
 	return errors.Join(errs...)

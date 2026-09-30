@@ -39,3 +39,9 @@ async:
   enabled: true
   workers: 4
   queue_size: 256
+
+telemetry:
+  enabled: true
+  endpont: "localhost:4317"
+  service_name: "urlshortener"
+  sample_ratio: 1.0
