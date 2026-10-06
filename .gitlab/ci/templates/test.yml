@@ -1,0 +1,38 @@
+test:
+  stage: test
+  image: golang:1.25-alpine
+  services:
+    - name: postgres:17-alpine
+      alias: postgres
+    - name: redis:8-alpine
+      alias: redis
+      command: ["redis-server", "--requirepass", "$REDIS_PASSWORD"]
+  variables:
+    POSTGRES_USER: postgres
+    POSTGRES_DB: shortener
+    POSTGRES_PASSWORD: ci-postgres-password
+    REDIS_PASSWORD: ci-redis-password
+    APP_DATABASE_PASSWORD: ci-postgres-password
+    APP_CACHE_PASSWORD: ci-redis-password
+    GOPATH: $CI_PROJECT_DIR/.go
+    GOCACHE: $CI_PROJECT_DIR/.gocache
+  cache:
+    key:
+      files:
+        - go.sum
+    paths:
+      - .go/pkg/mod
+      - .gocache
+  before_script:
+    - apk add --no-cache git
+    - go mod download
+  script:
+    - go vet ./...
+    - go test -race -coverprofile=coverage.out -covermode=atomic ./...
+    - go tool cover -func=coverage.out | tail -1
+  coverage: '/total:\s+\(statements\)\s+(\d+\.\d+)%/'
+  artifacts:
+    when: always
+    paths:
+      - coverage.out
+    expire_in: 1 week

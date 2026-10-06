@@ -1,0 +1,13 @@
+stages:
+  - test
+  - compile
+  - build
+  - release
+  - deploy
+
+include:
+  - local: .gitlab/ci/templates/test.yml
+  - local: .gitlab/ci/templates/compile.yml
+  - local: .gitlab/ci/templates/docker_build.yml
+  - local: .gitlab/ci/templates/release.yml
+  - local: .gitlab/ci/templates/deploy.yml
