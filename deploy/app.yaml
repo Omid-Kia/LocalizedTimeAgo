@@ -10,20 +10,25 @@ spec:
     - port: 8080
       targetPort: 8080
 ---
-apiVersion: route.openshift.io/v1
-kind: Route
+apiVersion: projectcontour.io/v1
+kind: HTTPProxy
 metadata:
   name: url-shortener
   namespace: omid-shahrakhaei-onboarding
 spec:
-  to:
-    kind: Service
-    name: url-shortener
-  port:
-    targetPort: 8080
-  tls:
-    termination: edge
-    insecureEdgeTerminationPolicy: Redirect
+  ingressClassName: private
+  virtualhost:
+    fqdn: url-shortener-omid-shahrakhaei-onboarding.apps.private.okd4.teh-1.snappcloud.io
+    tls:
+      secretName: openshift-ingress/letsencrypt
+      enableFallbackCertificate: true
+  routes:
+    - services:
+        - name: url-shortener
+          port: 8080
+      timeoutPolicy:
+        idleConnection: 15s
+        response: 30s
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -42,7 +47,7 @@ spec:
     spec:
       initContainers:
         - name: migrate
-          image: image-registry.openshift-image-registry.svc:5000/omid-shahrakhaei-onboar
+          image: image-registry.openshift-image-registry.svc:5000/omid-shahrakhaei-onboarding/url-shortener:latest
           command: ["onboarding", "migrate"]
           envFrom:
             - configMapRef:
@@ -62,7 +67,7 @@ spec:
               memory: 128Mi
       containers:
         - name: app
-          image: image-registry.openshift-image-registry.svc:5000/omid-shahrakhaei-onboar
+          image: image-registry.openshift-image-registry.svc:5000/omid-shahrakhaei-onboarding/url-shortener:latest
           ports:
             - containerPort: 8080
           envFrom:
@@ -98,4 +103,3 @@ spec:
               port: 8080
             initialDelaySeconds: 15
             periodSeconds: 10
-            

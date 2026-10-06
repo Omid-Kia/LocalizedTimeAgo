@@ -40,7 +40,7 @@ spec:
             - containerPort: 6379
           env:
             - name: REDIS_PASSWORD
-              valueForm:
+              valueFrom:
                 secretKeyRef:
                   name: url-shortener-secret
                   key: redis-password
@@ -53,7 +53,7 @@ spec:
               memory: 256Mi
           readinessProbe:
             exec:
-              command: ["sh", "-c", "redis-cli -a \"$REDIS_PASSWORD\" --no-auth-wirning ping | grep -q PONG"]
+              command: ["sh", "-c", "redis-cli -a \"$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
             initialDelaySeconds: 5
             periodSeconds: 5
           livenessProbe:
