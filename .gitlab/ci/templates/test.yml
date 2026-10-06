@@ -1,6 +1,10 @@
+# Postgres and Redis run as services because internal/cache and internal/db do
+# not skip when the services are absent -- they hard-fail on an unreachable
+# socket. The suites address them as 127.0.0.1, which holds on the Kubernetes
+# executor where services share the job pod's network namespace.
 test:
   stage: test
-  image: golang:1.25-alpine
+  image: "${GO_DOCKER_IMAGE}"
   services:
     - name: postgres:17-alpine
       alias: postgres
@@ -12,22 +16,20 @@ test:
     POSTGRES_DB: shortener
     POSTGRES_PASSWORD: ci-postgres-password
     REDIS_PASSWORD: ci-redis-password
+    # The suites call godotenv.Load("../../.env"), which no-ops in CI, so these
+    # must come from the environment.
     APP_DATABASE_PASSWORD: ci-postgres-password
     APP_CACHE_PASSWORD: ci-redis-password
-    GOPATH: $CI_PROJECT_DIR/.go
-    GOCACHE: $CI_PROJECT_DIR/.gocache
   cache:
     key:
       files:
         - go.sum
     paths:
-      - .go/pkg/mod
-      - .gocache
-  before_script:
-    - apk add --no-cache git
-    - go mod download
+      - .cache/go/pkg/mod
   script:
     - go vet ./...
+    # -race because the async worker pool and queue-depth gauge are exactly
+    # where a data race would hide.
     - go test -race -coverprofile=coverage.out -covermode=atomic ./...
     - go tool cover -func=coverage.out | tail -1
   coverage: '/total:\s+\(statements\)\s+(\d+\.\d+)%/'

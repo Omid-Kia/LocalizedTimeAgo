@@ -54,7 +54,9 @@ services:
     depends_on:
       - app
   migrate:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.local
     image: urlshortener-app
     container_name: urlshortener-migrate
     command: ["migrate"]
@@ -66,7 +68,9 @@ services:
         condition: service_healthy
     restart: "no"
   app:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.local
     image: urlshortener-app
     container_name: urlshortener-app
     ports:

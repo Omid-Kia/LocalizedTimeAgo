@@ -6,6 +6,7 @@ stages:
   - deploy
 
 include:
+  - local: .gitlab/ci/templates/variables.yml
   - local: .gitlab/ci/templates/test.yml
   - local: .gitlab/ci/templates/compile.yml
   - local: .gitlab/ci/templates/docker_build.yml
