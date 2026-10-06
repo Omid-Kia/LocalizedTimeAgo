@@ -34,7 +34,7 @@ spec:
             - redis-server
             - --requirepass
             - $(REDIS_PASSWORD)
-            - --apendonly
+            - --appendonly
             - "yes"
           ports:
             - containerPort: 6379
