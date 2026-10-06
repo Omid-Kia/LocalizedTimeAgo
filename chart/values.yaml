@@ -1,5 +1,5 @@
-routeHost: url-shortener-omid-shahrakhaei-onboarding.apps.ode-private.okd4.teh-1.snappcloud.io
-ingressClassName: ode-private
+routeHost: url-shortener-omid-shahrakhaei-onboarding.apps.private.okd4.teh-1.snappcloud.io
+ingressClassName: private
 tlsSecret: openshift-ingress/letsencrypt
 image:
   repository: image-registry.openshift-image-registry.svc:5000/omid-shahrakhaei-onboarding/url-shortener
