@@ -2,41 +2,49 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/sirupsen/logrus"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"onboarding.snapp.tech/onboarding/internal/config"
 	"onboarding.snapp.tech/onboarding/internal/model"
+	"onboarding.snapp.tech/onboarding/internal/telemetry"
 )
 
+type job struct {
+	url  model.URLModel
+	span trace.SpanContext
+}
 type AsyncURLRepo struct {
 	next     URLRepository
-	jobs     chan model.URLModel
+	jobs     chan job
 	wg       sync.WaitGroup
 	workers  int
 	stopOnce sync.Once
 	context  context.Context
+	m        AsyncMetrics
 }
 
 var _ URLRepository = (*AsyncURLRepo)(nil)
 
-// Creates an async url repo conformed to URLRepositry interface, using next repo and async config
-func NewAsyncURLRepo(next URLRepository, cfg config.AsyncConfig) *AsyncURLRepo {
+func NewAsyncURLRepo(next URLRepository, cfg config.AsyncConfig, m AsyncMetrics) *AsyncURLRepo {
+	if m == nil {
+		m = nilAsyncMetric{}
+	}
 	return &AsyncURLRepo{next: next,
-		jobs:    make(chan model.URLModel, cfg.QueueSize),
+		jobs:    make(chan job, cfg.QueueSize),
 		workers: cfg.Workers,
 		context: context.Background(),
+		m:       m,
 	}
 }
 
-// Creates a worker func that iterates through jobs in jobs channel and performs save per job
-// When all jobs are done, sends done signal to repo's wait group
 func (r *AsyncURLRepo) Worker() {
 	defer r.wg.Done()
-	for u := range r.jobs {
-		if err := r.next.Save(r.context, u); err != nil {
-			logrus.WithError(err).WithField("code", u.Code).Error("async job failed")
-		}
+	for j := range r.jobs {
+		r.insert(j)
 	}
 }
 
@@ -65,15 +73,41 @@ func (r *AsyncURLRepo) Stop(ctx context.Context) error {
 	}()
 	select {
 	case <-done:
+		r.m.SetQueueDepth(0)
 		return nil
 	case <-ctx.Done():
+		r.m.SetQueueDepth(len(r.jobs))
 		return ctx.Err()
 	}
 
 }
 
+func (r *AsyncURLRepo) insert(j job) {
+	ctx, span := telemetry.Tracer().Start(r.context, "async.insert",
+		trace.WithLinks(trace.Link{SpanContext: j.span}),
+		trace.WithSpanKind(trace.SpanKindConsumer))
+	defer span.End()
+	r.m.SetQueueDepth(len(r.jobs))
+	err := r.next.Save(ctx, j.url)
+	switch {
+	case err == nil:
+		r.m.RecordAsyncInsert("ok")
+	case errors.Is(err, ErrExists):
+		span.SetAttributes(attribute.String("async.result", "exists"))
+		r.m.RecordAsyncInsert("exists")
+	default:
+		span.RecordError(err)
+		r.m.RecordAsyncInsert("error")
+		logrus.WithError(err).WithField("code", j.url.Code).Error("async job failed")
+	}
+
+}
 func (r *AsyncURLRepo) Save(ctx context.Context, u model.URLModel) error {
-	r.jobs <- u
+	r.jobs <- job{
+		url:  u,
+		span: trace.SpanContextFromContext(ctx),
+	}
+	r.m.SetQueueDepth(len(r.jobs))
 	return nil
 }
 

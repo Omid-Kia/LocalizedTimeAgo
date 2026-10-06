@@ -10,13 +10,17 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
+	"go.opentelemetry.io/contrib/instrumentation/github.com/labstack/echo/otelecho"
 	"onboarding.snapp.tech/onboarding/internal/cache"
 	"onboarding.snapp.tech/onboarding/internal/db"
 	"onboarding.snapp.tech/onboarding/internal/handler"
 	"onboarding.snapp.tech/onboarding/internal/repository"
 	"onboarding.snapp.tech/onboarding/internal/service"
+	"onboarding.snapp.tech/onboarding/internal/telemetry"
 )
 
 var port int
@@ -52,11 +56,18 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	}
 	defer db.Close(gormDB)
 
+	tp, err := telemetry.NewTracerProvider(ctx, cfg.Telemetry)
+	if err != nil {
+		logrus.WithError(err).Error("error estabilishing telmetry provider")
+		tp = nil
+	}
+	reg := prometheus.NewRegistry()
+	metrics := telemetry.New(reg)
 	var repo repository.URLRepository = repository.NewURLRepo(gormDB)
 
 	var asyncRepo *repository.AsyncURLRepo
 	if cfg.Async.Enabled {
-		asyncRepo = repository.NewAsyncURLRepo(repo, cfg.Async)
+		asyncRepo = repository.NewAsyncURLRepo(repo, cfg.Async, metrics)
 		asyncRepo.Start()
 		repo = asyncRepo
 	}
@@ -66,7 +77,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 			logrus.WithError(err).Error("error opening cache repo")
 		} else {
 			defer cache.Close(ch)
-			repo = repository.NewRedisURLRepo(repo, ch, cfg.CacheConfig)
+			repo = repository.NewRedisURLRepo(repo, ch, cfg.CacheConfig, metrics)
 		}
 
 	}
@@ -74,7 +85,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	svc := service.NewURLService(repo, cfg.Service, service.SystemClock(), rand.Reader)
 	urlHandler := handler.NewURLHandler(svc, cfg.Server.BaseURL)
 
-	server := newServer(urlHandler)
+	server := newServer(urlHandler, metrics, reg)
 
 	serverError := make(chan error, 1)
 
@@ -111,6 +122,11 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
+	if tp != nil {
+		if err := tp.Shutdown(shutdownCtx); err != nil {
+			logrus.WithError(err).Error("error shutting down telemetry provider")
+		}
+	}
 	// The deferred db.Close runs after this returns, by which point no worker
 	// still holds a connection.
 	if shutdownErr != nil {
@@ -120,13 +136,19 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-func newServer(handler *handler.URLHandler) *echo.Echo {
+func newServer(h *handler.URLHandler, m *telemetry.Metrics, g prometheus.Gatherer) *echo.Echo {
 	e := echo.New()
 
 	e.Use(middleware.RequestID())
+	e.Use(otelecho.Middleware(cfg.Telemetry.ServiceName, otelecho.WithSkipper(func(c echo.Context) bool {
+		p := c.Path()
+		return p == "/metrics" || p == "/health"
+	})))
 	e.Use(requestLogger())
+	e.Use(handler.Metrics(m))
 	e.Use(middleware.Recover())
 
+	e.GET("/metrics", echo.WrapHandler(promhttp.HandlerFor(g, promhttp.HandlerOpts{})))
 	e.GET("/health", func(c echo.Context) error {
 		return c.JSON(http.StatusOK, map[string]string{"status": "success"})
 	})
@@ -134,8 +156,8 @@ func newServer(handler *handler.URLHandler) *echo.Echo {
 	api := e.Group("/api")
 	version := api.Group(fmt.Sprintf("/v%d", cfg.Version.API))
 	urls := version.Group("/urls")
-	urls.POST("", handler.Create)
-	e.GET("/:code", handler.Redirect)
+	urls.POST("", h.Create)
+	e.GET("/:code", h.Redirect)
 	return e
 }
 

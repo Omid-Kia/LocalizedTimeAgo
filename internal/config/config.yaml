@@ -42,6 +42,6 @@ async:
 
 telemetry:
   enabled: true
-  endpont: "localhost:4317"
+  endpoint: "localhost:4317"
   service_name: "urlshortener"
   sample_ratio: 1.0

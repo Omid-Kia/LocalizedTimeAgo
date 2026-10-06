@@ -74,7 +74,7 @@ type AsyncConfig struct {
 
 type TelemetryConfig struct {
 	Enabled     bool    `mapstructure:"enabled"`
-	Endpoint    string  `mapstructu:"endpoint"`
+	Endpoint    string  `mapstructure:"endpoint"`
 	ServiceName string  `mapstructure:"service_name"`
 	SampleRatio float64 `mapstructure:"sample_ratio"`
 }

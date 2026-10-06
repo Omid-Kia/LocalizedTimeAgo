@@ -74,7 +74,7 @@ func (s *URLAsyncSuite) newAsyncRepo(workers, queue int) *AsyncURLRepo {
 		Enabled:   true,
 		Workers:   workers,
 		QueueSize: queue,
-	})
+	}, nil)
 }
 func TestURLAsyncSuite(t *testing.T) {
 	suite.Run(t, new(URLAsyncSuite))

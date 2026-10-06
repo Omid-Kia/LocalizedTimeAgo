@@ -64,7 +64,7 @@ func (s *URLRedisSuite) SetupTest() {
 	s.repo = NewRedisURLRepo(s.nextRepo, client, config.CacheConfig{
 		Enabled: true,
 		TTL:     testTTL,
-	})
+	}, nil)
 }
 
 func (s *URLRedisSuite) TearDownTest() {
