@@ -9,7 +9,7 @@ FROM alpine:3.21
 RUN apk add --no-cache ca-certificates \
     && adduser -D -H -u 10001 app
 COPY --from=build /out/onboarding /usr/local/bin/onboarding
-USER app
+USER 10001
 EXPOSE 8080
 ENTRYPOINT ["onboarding"]
 CMD ["serve"]

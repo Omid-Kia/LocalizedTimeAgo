@@ -1,0 +1,57 @@
+routeHost: url-shortener-omid-shahrakhaei-onboarding.apps.inter-dc.teh-1.snappcloud.io
+image:
+  repository: image-registry.openshift-image-registry.svc:5000/omid-shahrakhaei-onboarding/url-shortener
+  tag: latest
+  pullPolicy: Always
+replicaCount: 1
+existingSecret: url-shortener-secret
+secretKeys:
+  postgresPassword: postgres-password
+  redisPassword: redis-password
+app:
+  logLevel: info
+  telemetry:
+    enabled: false
+    endpoint: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  migrate:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+postgres:
+  image: postgres:17-alpine
+  database: shortener
+  user: postgres
+  storage:
+    className: ceph-rbd
+    size: 2Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+redis:
+  image: redis:8-alpine
+  storage:
+    className: ceph-rbd
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
