@@ -17,6 +17,8 @@ deploy:
       --kubeconfig="${KUBE_CONFIG}"
       -f "${CHART_PATH}"/values.yaml
       --set imageTag="${CI_COMMIT_REF_SLUG}"
+      --set secrets.postgresPassword="${POSTGRES_PASSWORD}"
+      --set secrets.redisPassword="${REDIS_PASSWORD}"
     - helm status "${HELM_RELEASE_NAME}" --kubeconfig="${KUBE_CONFIG}"
   environment:
     name: production

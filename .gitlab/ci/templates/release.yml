@@ -7,7 +7,13 @@ release:
     DOCKER_REGISTRY_IMAGE: "${REGISTRY_ADDRESS}/${REGISTRY_NAMESPACE}/${DOCKER_IMAGE_TAG}"
   script:
     - docker info
-    - docker login -u "${REGISTRY_USERNAME}" -p "${REGISTRY_TOKEN}" "${REGISTRY_ADDRESS}"
+    - |
+      if [ -z "${REGISTRY_USERNAME}" ] || [ -z "${REGISTRY_TOKEN}" ]; then
+        echo "REGISTRY_USERNAME and REGISTRY_TOKEN must be set in Settings > CI/CD > Variables." >&2
+        echo "Empty credentials make docker fall back to an interactive prompt, which has no TTY here." >&2
+        exit 1
+      fi
+    - echo "${REGISTRY_TOKEN}" | docker login -u "${REGISTRY_USERNAME}" --password-stdin "${REGISTRY_ADDRESS}"
     - docker load -i "${DOCKER_IMAGE_PATH}"
     - docker tag "${DOCKER_IMAGE_TAG}" "${DOCKER_REGISTRY_IMAGE}"
     - docker push "${DOCKER_REGISTRY_IMAGE}"
