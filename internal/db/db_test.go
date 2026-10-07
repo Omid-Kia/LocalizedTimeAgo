@@ -25,6 +25,14 @@ func TestDBSuite(t *testing.T) {
 	suite.Run(t, new(DBSuite))
 }
 
+func (s *DBSuite) freePort() int {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	s.Require().NoError(err)
+	port := l.Addr().(*net.TCPAddr).Port
+	s.Require().NoError(l.Close())
+	return port
+}
+
 // testPostgresHost lets CI point the live-Postgres test at a service
 // container. The GitLab Docker executor runs services as separate containers
 // reachable by alias, not on the job container's loopback.
@@ -78,22 +86,12 @@ func (s *DBSuite) TestDSNBuildEmptyPasswordSuccess() {
 
 func (s *DBSuite) TestBuildDsnLeavesPortUnquoted() {
 	s.cfg.Port = 6543
-
 	s.Require().Contains(buildDsn(s.cfg), "port=6543")
 }
 
 func (s *DBSuite) TestBuildDsnQuotesValuesWithSpaces() {
 	s.cfg.Password = "some pass"
-
 	s.Require().Contains(buildDsn(s.cfg), `password='some pass'`)
-}
-
-func (s *DBSuite) freePort() int {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	s.Require().NoError(err)
-	port := l.Addr().(*net.TCPAddr).Port
-	s.Require().NoError(l.Close())
-	return port
 }
 
 func (s *DBSuite) postgresAvailable() bool {

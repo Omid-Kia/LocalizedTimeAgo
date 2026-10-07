@@ -45,10 +45,6 @@ func registerCommands() {
 }
 
 func initConfig() {
-	// Load .env into the process environment before Viper reads it, so secrets
-	// live in one gitignored file instead of per-shell exports. A missing file
-	// is not an error: in a real deployment the variables are already set by
-	// the orchestrator and there is no .env at all.
 	if err := godotenv.Load(); err != nil && !os.IsNotExist(err) {
 		logrus.WithError(err).Fatal("Failed to load .env")
 	}
