@@ -3,7 +3,7 @@ imageTag: latest
 registry:
   host: image-registry.openshift-image-registry.svc:5000
   namespace: omid-shahrakhaei-onboarding
-  name: url-shortener
+  name: omid-onboarding-go
   pullPolicy: Always
 
 routeHost: url-shortener-omid-shahrakhaei-onboarding.apps.private.okd4.teh-1.snappcloud.io
