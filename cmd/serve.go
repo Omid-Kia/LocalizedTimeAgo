@@ -138,6 +138,10 @@ func newServer(h *handler.URLHandler, m *telemetry.Metrics, g prometheus.Gathere
 	e.Use(middleware.RequestLogger())
 	e.Use(middleware.Metrics(m))
 	e.Use(echomw.Recover())
+	e.Use(echomw.CORSWithConfig(echomw.CORSConfig{
+		AllowOrigins: cfg.Server.AllowedOrigins,
+		AllowMethods: []string{http.MethodGet, http.MethodPost},
+	}))
 
 	e.GET("/metrics", echo.WrapHandler(promhttp.HandlerFor(g, promhttp.HandlerOpts{})))
 	e.GET("/health", func(c echo.Context) error {

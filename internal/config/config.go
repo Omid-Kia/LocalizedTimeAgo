@@ -22,9 +22,10 @@ type Config struct {
 }
 
 type ServerConfig struct {
-	Port            int    `mapstructure:"port"`
-	BaseURL         string `mapstructure:"base_url"`
-	ShutdownTimeout int    `mapstructure:"shutdown_timeout"`
+	Port            int      `mapstructure:"port"`
+	BaseURL         string   `mapstructure:"base_url"`
+	ShutdownTimeout int      `mapstructure:"shutdown_timeout"`
+	AllowedOrigins  []string `mapstructure:"allowed_origins"`
 }
 
 type LogConfig struct {
@@ -85,6 +86,7 @@ func Load() (*Config, error) {
 	v.SetDefault("server.port", 8080)
 	v.SetDefault("server.base_url", "http://localhost:8080")
 	v.SetDefault("server.shutdown_timeout", 10)
+	v.SetDefault("server.allowed_origins", []string{"http://localhost:5173"})
 
 	v.SetDefault("log.level", "info")
 
