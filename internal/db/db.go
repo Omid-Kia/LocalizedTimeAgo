@@ -42,7 +42,7 @@ func buildDsn(cfg config.DatabaseConfig) string {
 // the quotes would themselves be escaped a second time.
 func replace(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `'`, `'\`)
+	s = strings.ReplaceAll(s, `'`, `\'`)
 	return `'` + s + `'`
 }
 

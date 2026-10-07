@@ -1,0 +1,102 @@
+name: urlshortener
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: urlshortener-pg
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: shortener
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+     - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d shortener"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+  redis:
+    image: redis:8-alpine
+    container_name: urlshortener-redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    container_name: urlshortener-jaeger
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:4317:4317"
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    container_name: urlshortener-prometheus
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - app
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile.local
+    image: urlshortener-app
+    container_name: urlshortener-migrate
+    command: ["migrate"]
+    env_file: [.env]
+    environment:
+      APP_DATABASE_HOST: postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.local
+    image: urlshortener-app
+    container_name: urlshortener-app
+    ports:
+      - "127.0.0.1:8080:8080"
+    env_file: [.env]
+    environment:
+      APP_DATABASE_HOST: postgres
+      APP_CACHE_ADDR: redis
+      APP_SERVER_BASE_URL: http://localhost:8080
+      APP_TELEMETRY_ENDPOINT: jaeger:4317
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+volumes:
+  pgdata:
+    external: true
+    name: urlshortener-pgdata
+  redisdata:
+    external: true
+    name: urlshortener-redisdata

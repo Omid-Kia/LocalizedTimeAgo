@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: url-shortener-config
+  namespace: omid-shahrakhaei-onboarding
+data:
+  APP_DATABASE_HOST: postgres
+  APP_CACHE_ADDR: redis
+  APP_SERVER_BASE_URL: https://url-shortener-omid-shahrakhaei-onboarding.apps.private.okd4.teh-1.snappcloud.io
+  APP_TELEMETRY_ENABLED: "false"
+  APP_LOG_LEVEL: info

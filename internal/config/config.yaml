@@ -14,7 +14,6 @@ version:
 
 service:
   alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-  max_attempts: 5
   code_length: 6
 
 database:
@@ -27,3 +26,22 @@ database:
   max_idle_conns: 5
   conn_max_lifetime: 300
   ping_timeout: 5
+
+cache:
+  enabled: true
+  addr: "localhost"
+  port: 6379
+  db: 0
+  ttl: 3600
+  ping_timeout: 5
+
+async:
+  enabled: true
+  workers: 4
+  queue_size: 256
+
+telemetry:
+  enabled: true
+  endpoint: "localhost:4317"
+  service_name: "urlshortener"
+  sample_ratio: 1.0

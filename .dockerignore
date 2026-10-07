@@ -1,0 +1,18 @@
+.env
+.env.local
+.git
+.gitignore
+docs/
+learning/
+# Exclude local build junk, but let the compile stage artifact through --
+# the Dockerfile COPYs it.
+bin/
+!bin/onboarding
+*.test
+*.out
+coverage.html
+.idea/
+.vscode/
+.DS_Store
+/onboarding
+/api

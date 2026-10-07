@@ -11,11 +11,14 @@ import (
 )
 
 type Config struct {
-	Server   ServerConfig   `mapstructure:"server"`
-	Log      LogConfig      `mapstructure:"log"`
-	Version  VersionConfig  `mapstructure:"version"`
-	Service  ServiceConfig  `mapstructure:"service"`
-	Database DatabaseConfig `mapstructure:"database"`
+	Server      ServerConfig    `mapstructure:"server"`
+	Log         LogConfig       `mapstructure:"log"`
+	Version     VersionConfig   `mapstructure:"version"`
+	Service     ServiceConfig   `mapstructure:"service"`
+	Database    DatabaseConfig  `mapstructure:"database"`
+	CacheConfig CacheConfig     `mapstructure:"cache"`
+	Async       AsyncConfig     `mapstructure:"async"`
+	Telemetry   TelemetryConfig `mapstructure:"telemetry"`
 }
 
 type ServerConfig struct {
@@ -36,9 +39,8 @@ type VersionConfig struct {
 }
 
 type ServiceConfig struct {
-	Alphabet    string `mapstructure:"alphabet"`
-	MaxAttempts int    `mapstructure:"max_attempts"`
-	CodeLength  int    `mapstructure:"code_length"`
+	Alphabet   string `mapstructure:"alphabet"`
+	CodeLength int    `mapstructure:"code_length"`
 }
 
 type DatabaseConfig struct {
@@ -52,6 +54,29 @@ type DatabaseConfig struct {
 	MaxIdleConns    int    `mapstructure:"max_idle_conns"`
 	ConnMaxLifetime int    `mapstructure:"conn_max_lifetime"`
 	PingTimeout     int    `mapstructure:"ping_timeout"`
+}
+
+type CacheConfig struct {
+	Enabled     bool   `mapstructure:"enabled"`
+	Addr        string `mapstructure:"addr"`
+	Port        int    `mapstructure:"port"`
+	DB          int    `mapstructure:"db"`
+	TTL         int    `mapstructure:"ttl"`
+	PingTimeout int    `mapstructure:"ping_timeout"`
+	Password    string `mapstructure:"password"`
+}
+
+type AsyncConfig struct {
+	Enabled   bool `mapstructure:"enabled"`
+	Workers   int  `mapstructure:"workers"`
+	QueueSize int  `mapstructure:"queue_size"`
+}
+
+type TelemetryConfig struct {
+	Enabled     bool    `mapstructure:"enabled"`
+	Endpoint    string  `mapstructure:"endpoint"`
+	ServiceName string  `mapstructure:"service_name"`
+	SampleRatio float64 `mapstructure:"sample_ratio"`
 }
 
 func Load() (*Config, error) {
@@ -68,7 +93,6 @@ func Load() (*Config, error) {
 	v.SetDefault("version.minor", 0)
 	v.SetDefault("version.patch", 0)
 
-	v.SetDefault("service.max_attempts", 5)
 	v.SetDefault("service.code_length", 6)
 	v.SetDefault("service.alphabet", "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
 
@@ -82,6 +106,23 @@ func Load() (*Config, error) {
 	v.SetDefault("database.max_idle_conns", 5)
 	v.SetDefault("database.conn_max_lifetime", 300)
 	v.SetDefault("database.ping_timeout", 5)
+
+	v.SetDefault("cache.enabled", true)
+	v.SetDefault("cache.addr", "localhost")
+	v.SetDefault("cache.port", 6379)
+	v.SetDefault("cache.db", 0)
+	v.SetDefault("cache.ttl", 3600)
+	v.SetDefault("cache.ping_timeout", 5)
+	v.SetDefault("cache.password", "")
+
+	v.SetDefault("async.enabled", true)
+	v.SetDefault("async.workers", 4)
+	v.SetDefault("async.queue_size", 256)
+
+	v.SetDefault("telemetry.enabled", true)
+	v.SetDefault("telemetry.endpoint", "localhost:4317")
+	v.SetDefault("telemetry.service_name", "url-shortener")
+	v.SetDefault("telemetry.sample_ratio", 1.0)
 
 	v.SetConfigName("config")
 	v.SetConfigType("yaml")
@@ -152,9 +193,6 @@ func (c *Config) validate() error {
 	if c.Service.CodeLength <= 0 {
 		errs = append(errs, fmt.Errorf("service.code_length must be positive, got %d", c.Service.CodeLength))
 	}
-	if c.Service.MaxAttempts <= 0 {
-		errs = append(errs, fmt.Errorf("service.max_attempts must be positive, got %d", c.Service.MaxAttempts))
-	}
 
 	if c.Version.API <= 0 {
 		errs = append(errs, fmt.Errorf("version.api must be positive, got %d", c.Version.API))
@@ -194,5 +232,46 @@ func (c *Config) validate() error {
 		errs = append(errs, fmt.Errorf("database.conn_max_lifetime must be positive, got %d", c.Database.ConnMaxLifetime))
 	}
 
+	if c.CacheConfig.Enabled {
+		if c.CacheConfig.Addr == "" {
+			errs = append(errs, fmt.Errorf("cache.addr must not be empt"))
+		}
+		if c.CacheConfig.Port < 1 || c.CacheConfig.Port > 65535 {
+			errs = append(errs, fmt.Errorf("invalid port %d", c.CacheConfig.Port))
+		}
+		if c.CacheConfig.DB < 0 || c.CacheConfig.DB >= 15 {
+			errs = append(errs, fmt.Errorf("invalid db %d", c.CacheConfig.DB))
+		}
+		if c.CacheConfig.TTL <= 0 {
+			errs = append(errs, fmt.Errorf("invalid ttl %d", c.CacheConfig.TTL))
+		}
+		if c.CacheConfig.PingTimeout <= 0 {
+			errs = append(errs, fmt.Errorf("invalid ping timeout %d", c.CacheConfig.PingTimeout))
+		}
+	}
+
+	if c.Async.Enabled {
+		if c.Async.Workers <= 0 {
+			errs = append(errs, fmt.Errorf("async.workers must be positive, got %d", c.Async.Workers))
+		}
+		// Rejected rather than tolerated: make(chan T, 0) is an unbuffered
+		// channel, which would silently undo the buffering decision.
+		if c.Async.QueueSize <= 0 {
+			errs = append(errs, fmt.Errorf("async.queue_size must be positive, got %d", c.Async.QueueSize))
+		}
+	}
+
+	if c.Telemetry.Enabled {
+		if c.Telemetry.Endpoint == "" {
+			errs = append(errs, errors.New("telemetry.endpoint must not be empty"))
+		}
+		if c.Telemetry.ServiceName == "" {
+			errs = append(errs, errors.New("telemetry.service_name must not be empty"))
+		}
+		// Zero would record nothing while looking configured; above one is meaningless.
+		if c.Telemetry.SampleRatio <= 0 || c.Telemetry.SampleRatio > 1 {
+			errs = append(errs, fmt.Errorf("telemetry.sample_ratio must be between 0 and 1, got %v", c.Telemetry.SampleRatio))
+		}
+	}
 	return errors.Join(errs...)
 }

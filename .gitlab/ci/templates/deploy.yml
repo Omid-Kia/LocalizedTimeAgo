@@ -1,0 +1,26 @@
+deploy:
+  stage: deploy
+  image: "${HELM_DOCKER_IMAGE}"
+  dependencies: []
+  variables:
+    RELEASE_NAME: url-shortener
+    DEPLOY_HOST: url-shortener-${OC_NAMESPACE}.apps.private.okd4.teh-1.snappcloud.io
+  script:
+    - |
+      helm upgrade --install "${RELEASE_NAME}" chart/ \
+        --namespace "${OC_NAMESPACE}" \
+        --set image.repository="${INTERNAL_REGISTRY}/${OC_NAMESPACE}/${DOCKER_IMAGE_NAME}" \
+        --set image.tag="${CI_COMMIT_SHORT_SHA}" \
+        --set routeHost="${DEPLOY_HOST}" \
+        --kube-apiserver "${OC_SERVER}" \
+        --kube-token "${OC_TOKEN}" \
+        --wait --timeout 5m
+    - helm status "${RELEASE_NAME}" --namespace "${OC_NAMESPACE}"
+  environment:
+    name: production
+    url: https://${DEPLOY_HOST}
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+      when: manual

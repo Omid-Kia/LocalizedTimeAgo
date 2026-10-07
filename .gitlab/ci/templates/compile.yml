@@ -1,0 +1,21 @@
+compile:
+  stage: compile
+  image: "${GO_DOCKER_IMAGE}"
+  variables:
+    CGO_ENABLED: "0"
+    GOOS: linux
+    GOARCH: amd64
+  cache:
+    key:
+      files:
+        - go.sum
+    paths:
+      - .cache/go/pkg/mod
+    policy: pull
+  script:
+    - go build -ldflags="-s -w" -o "${PROJECT_BIN_DIR}/onboarding" .
+    - "${PROJECT_BIN_DIR}/onboarding --help"
+  artifacts:
+    paths:
+      - bin/onboarding
+    expire_in: 1 day

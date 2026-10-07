@@ -8,7 +8,6 @@
 *.dll
 *.so
 *.dylib
-
 # Test and coverage output
 *.test
 *.out
@@ -24,8 +23,9 @@ go.work.sum
 .env.local
 config.local.yaml
 
-# Personal learning notes — not part of the deliverable
+# Personal learning notes and design docs — not part of the deliverable
 learning/
+docs/
 
 # macOS
 .DS_Store
