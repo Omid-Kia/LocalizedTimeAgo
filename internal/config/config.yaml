@@ -14,7 +14,7 @@ version:
 
 service:
   alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-  code_length: 6
+  code_length: 9
 
 database:
   host: localhost

@@ -95,7 +95,7 @@ func Load() (*Config, error) {
 	v.SetDefault("version.minor", 0)
 	v.SetDefault("version.patch", 0)
 
-	v.SetDefault("service.code_length", 6)
+	v.SetDefault("service.code_length", 9)
 	v.SetDefault("service.alphabet", "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
 
 	v.SetDefault("database.host", "localhost")

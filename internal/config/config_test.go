@@ -230,7 +230,7 @@ func (s *ConfigSuite) TestLoadReadsConfigFile() {
 	c, err := Load()
 	s.Require().NoError(err)
 	s.Require().Equal(8080, c.Server.Port)
-	s.Require().Equal(6, c.Service.CodeLength)
+	s.Require().Equal(9, c.Service.CodeLength)
 	s.Require().Equal(4, c.Async.Workers)
 	s.Require().Equal(true, c.Async.Enabled)
 	s.Require().Equal(true, c.CacheConfig.Enabled)
