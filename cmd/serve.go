@@ -8,13 +8,13 @@ import (
 	"net/http"
 	"time"
 
+	echootel "github.com/labstack/echo-otel/v4"
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
-	"go.opentelemetry.io/contrib/instrumentation/github.com/labstack/echo/otelecho"
 	"onboarding.snapp.tech/onboarding/internal/cache"
 	"onboarding.snapp.tech/onboarding/internal/db"
 	"onboarding.snapp.tech/onboarding/internal/handler"
@@ -140,10 +140,13 @@ func newServer(h *handler.URLHandler, m *telemetry.Metrics, g prometheus.Gathere
 	e := echo.New()
 
 	e.Use(middleware.RequestID())
-	e.Use(otelecho.Middleware(cfg.Telemetry.ServiceName, otelecho.WithSkipper(func(c echo.Context) bool {
-		p := c.Path()
-		return p == "/metrics" || p == "/health"
-	})))
+	e.Use(echootel.NewMiddlewareWithConfig(echootel.Config{
+		ServerName: cfg.Telemetry.ServiceName,
+		Skipper: func(c echo.Context) bool {
+			p := c.Path()
+			return p == "/metrics" || p == "/health"
+		},
+	}))
 	e.Use(requestLogger())
 	e.Use(handler.Metrics(m))
 	e.Use(middleware.Recover())

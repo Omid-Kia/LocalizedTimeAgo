@@ -4,10 +4,8 @@
 .gitignore
 docs/
 learning/
-# Exclude local build junk, but let the compile stage artifact through --
-# the Dockerfile COPYs it.
 bin/
-!bin/onboarding
+!omid-onboarding-go
 *.test
 *.out
 coverage.html

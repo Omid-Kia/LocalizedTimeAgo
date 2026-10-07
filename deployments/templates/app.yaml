@@ -55,8 +55,8 @@ spec:
     spec:
       initContainers:
         - name: migrate
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          image: "{{ .Values.registry.host }}/{{ .Values.registry.namespace }}/{{ .Values.registry.name }}:{{ .Values.imageTag }}"
+          imagePullPolicy: {{ .Values.registry.pullPolicy }}
           command: ["onboarding", "migrate"]
           envFrom:
             - configMapRef:
@@ -71,8 +71,8 @@ spec:
             {{- toYaml .Values.app.migrate.resources | nindent 12 }}
       containers:
         - name: app
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          image: "{{ .Values.registry.host }}/{{ .Values.registry.namespace }}/{{ .Values.registry.name }}:{{ .Values.imageTag }}"
+          imagePullPolicy: {{ .Values.registry.pullPolicy }}
           ports:
             - containerPort: 8080
           envFrom:

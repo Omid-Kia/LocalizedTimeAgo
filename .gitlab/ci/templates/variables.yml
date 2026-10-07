@@ -1,6 +1,5 @@
 variables:
   DOCKER_IMAGE: docker:stable
-  REGISTRY_HOST: registry.snapp.tech
   GO_DOCKER_IMAGE: ${REGISTRY_HOST}/safety/docker/golang:1.26.6-alpine3.24
   HELM_DOCKER_IMAGE: alpine/helm:3.13.3
   GOMODCACHE: ${CI_PROJECT_DIR}/.cache/go/pkg/mod
@@ -10,8 +9,12 @@ variables:
   DOCKER_IMAGE_VERSION: ${CI_COMMIT_REF_SLUG}
   DOCKER_IMAGE_TAG: ${DOCKER_IMAGE_NAME}:${DOCKER_IMAGE_VERSION}
   DOCKER_IMAGE_PATH: ${DOCKER_IMAGE_NAME}-${DOCKER_IMAGE_VERSION}.tar
-  OKD4_TEH1_REGISTRY: "image-registry.apps.private.okd4.teh-1.snappcloud.io"
 
-  TARGET_REGISTRY: ${OKD4_TEH1_REGISTRY}
-  INTERNAL_REGISTRY: image-registry.openshift-image-registry.svc:5000
-  OC_NAMESPACE: omid-shahrakhaei-onboarding
+  REGISTRY_ADDRESS: "image-registry.apps.private.okd4.teh-1.snappcloud.io"
+  REGISTRY_NAMESPACE: omid-shahrakhaei-onboarding
+
+  GO_PROXY: "https://repo.snapp.tech/repository/goproxy,https://repo.snapp.tech/repository/goproxy-gitlab,direct"
+  GO_SUMDB: "sum.golang.org https://repo.snapp.tech/repository/gosumdb"
+
+  CHART_PATH: deployments
+  HELM_RELEASE_NAME: url-shortener

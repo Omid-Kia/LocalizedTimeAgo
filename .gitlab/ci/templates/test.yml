@@ -1,13 +1,19 @@
-test:
-  stage: test
+.go_job:
   image: "${GO_DOCKER_IMAGE}"
+  before_script:
+    - echo -e "machine gitlab.snapp.ir login gitlab-ci-token password ${CI_JOB_TOKEN}" > ~/.netrc
+    - chmod 600 ~/.netrc
+    - export GOPROXY="${GO_PROXY}"
+    - export GOSUMDB="${GO_SUMDB}"
+
+test:
+  extends: .go_job
+  stage: test
   services:
     - name: postgres:17-alpine
       alias: postgres
     - name: redis:8-alpine
       alias: redis
-      # Literal, not $REDIS_PASSWORD: a service command is handed to Docker
-      # directly, with no shell and no CI variable expansion.
       command: ["redis-server", "--requirepass", "ci-redis-password"]
   variables:
     POSTGRES_USER: postgres
@@ -15,27 +21,51 @@ test:
     POSTGRES_PASSWORD: ci-postgres-password
     APP_DATABASE_PASSWORD: ci-postgres-password
     APP_CACHE_PASSWORD: ci-redis-password
-    # The GitLab Docker executor runs services as separate containers, so the
-    # suite cannot reach Redis on loopback. Defaults to 127.0.0.1 locally.
     TEST_REDIS_HOST: redis
     TEST_POSTGRES_HOST: postgres
-    # The race detector needs cgo; the alpine image has no C toolchain.
     CGO_ENABLED: "1"
-  cache:
-    key:
-      files:
-        - go.sum
-    paths:
-      - .cache/go/pkg/mod
-  before_script:
-    - apk add --no-cache gcc musl-dev
   script:
-    - go vet ./...
-    - go test -race -coverprofile=coverage.out -covermode=atomic ./...
-    - go tool cover -func=coverage.out | tail -1
+    - apk add --no-cache gcc musl-dev make
+    - make test
   coverage: '/total:\s+\(statements\)\s+(\d+\.\d+)%/'
+  cache:
+    key: go-mod-cache
+    paths:
+      - ${GOMODCACHE}
   artifacts:
     when: always
     paths:
       - coverage.out
     expire_in: 1 week
+
+qualify:
+  extends: .go_job
+  stage: test
+  script:
+    - apk add --no-cache make
+    - make lint
+  cache:
+    key: golangci-cache
+    paths:
+      - ${PROJECT_BIN_DIR}
+      - ${GOLANGCI_LINT_CACHE}
+      - ${GOMODCACHE}
+
+tidy:
+  extends: .go_job
+  stage: test
+  script:
+    - apk add --no-cache make git
+    - make tidy
+  cache:
+    key: go-mod-cache
+    paths:
+      - ${GOMODCACHE}
+
+helm:lint:
+  stage: test
+  image:
+    name: "${HELM_DOCKER_IMAGE}"
+    entrypoint: [""]
+  script:
+    - helm lint "${CHART_PATH}"

@@ -1,26 +1,23 @@
 deploy:
   stage: deploy
-  image: "${HELM_DOCKER_IMAGE}"
-  dependencies: []
+  when: manual
+  image:
+    name: "${HELM_DOCKER_IMAGE}"
+    entrypoint: [""]
+  dependencies:
+    - release
   variables:
-    RELEASE_NAME: url-shortener
-    DEPLOY_HOST: url-shortener-${OC_NAMESPACE}.apps.private.okd4.teh-1.snappcloud.io
+    HELM_HISTORY_MAX: "5"
   script:
-    - |
-      helm upgrade --install "${RELEASE_NAME}" chart/ \
-        --namespace "${OC_NAMESPACE}" \
-        --set image.repository="${INTERNAL_REGISTRY}/${OC_NAMESPACE}/${DOCKER_IMAGE_NAME}" \
-        --set image.tag="${CI_COMMIT_SHORT_SHA}" \
-        --set routeHost="${DEPLOY_HOST}" \
-        --kube-apiserver "${OC_SERVER}" \
-        --kube-token "${OC_TOKEN}" \
-        --wait --timeout 5m
-    - helm status "${RELEASE_NAME}" --namespace "${OC_NAMESPACE}"
+    - chmod 400 "${KUBE_CONFIG}"
+    - helm package "${CHART_PATH}" --app-version="${CI_COMMIT_REF_SLUG}"
+    - helm upgrade "${HELM_RELEASE_NAME}" $(ls ${HELM_RELEASE_NAME}-*.tgz)
+      --install --wait --timeout 5m
+      --history-max="${HELM_HISTORY_MAX}"
+      --kubeconfig="${KUBE_CONFIG}"
+      -f "${CHART_PATH}"/values.yaml
+      --set imageTag="${CI_COMMIT_REF_SLUG}"
+    - helm status "${HELM_RELEASE_NAME}" --kubeconfig="${KUBE_CONFIG}"
   environment:
     name: production
-    url: https://${DEPLOY_HOST}
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      when: manual
-    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
-      when: manual
+    url: https://url-shortener-omid-shahrakhaei-onboarding.apps.private.okd4.teh-1.snappcloud.io

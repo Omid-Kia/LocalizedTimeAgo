@@ -1,21 +1,19 @@
 compile:
+  extends: .go_job
   stage: compile
-  image: "${GO_DOCKER_IMAGE}"
-  variables:
-    CGO_ENABLED: "0"
-    GOOS: linux
-    GOARCH: amd64
-  cache:
-    key:
-      files:
-        - go.sum
-    paths:
-      - .cache/go/pkg/mod
-    policy: pull
+  dependencies:
+    - test
   script:
-    - go build -ldflags="-s -w" -o "${PROJECT_BIN_DIR}/onboarding" .
-    - "${PROJECT_BIN_DIR}/onboarding --help"
-  artifacts:
+    - apk add --no-cache make
+    - make buildLinux
+    - ./${CI_PROJECT_NAME} --help
+  cache:
+    key: go-mod-cache
     paths:
-      - bin/onboarding
+      - ${GOMODCACHE}
+    policy: pull
+  artifacts:
+    name: "${CI_PROJECT_NAME}-${CI_COMMIT_REF_SLUG}"
+    paths:
+      - "${CI_PROJECT_NAME}"
     expire_in: 1 day

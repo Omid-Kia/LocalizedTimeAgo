@@ -48,7 +48,7 @@ func (s *URLPostgresSuite) SetupTest() {
 
 func (s *URLPostgresSuite) TearDownTest() {
 	s.NoError(s.mock.ExpectationsWereMet())
-	s.sqlDB.Close()
+	_ = s.sqlDB.Close()
 }
 
 func (s *URLPostgresSuite) getMockModel() model.URLModel {
