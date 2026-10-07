@@ -6,12 +6,13 @@ test:
       alias: postgres
     - name: redis:8-alpine
       alias: redis
-      command: ["redis-server", "--requirepass", "$REDIS_PASSWORD"]
+      # Literal, not $REDIS_PASSWORD: a service command is handed to Docker
+      # directly, with no shell and no CI variable expansion.
+      command: ["redis-server", "--requirepass", "ci-redis-password"]
   variables:
     POSTGRES_USER: postgres
     POSTGRES_DB: shortener
     POSTGRES_PASSWORD: ci-postgres-password
-    REDIS_PASSWORD: ci-redis-password
     APP_DATABASE_PASSWORD: ci-postgres-password
     APP_CACHE_PASSWORD: ci-redis-password
     # The GitLab Docker executor runs services as separate containers, so the
