@@ -14,12 +14,20 @@ test:
     REDIS_PASSWORD: ci-redis-password
     APP_DATABASE_PASSWORD: ci-postgres-password
     APP_CACHE_PASSWORD: ci-redis-password
+    # The GitLab Docker executor runs services as separate containers, so the
+    # suite cannot reach Redis on loopback. Defaults to 127.0.0.1 locally.
+    TEST_REDIS_HOST: redis
+    TEST_POSTGRES_HOST: postgres
+    # The race detector needs cgo; the alpine image has no C toolchain.
+    CGO_ENABLED: "1"
   cache:
     key:
       files:
         - go.sum
     paths:
       - .cache/go/pkg/mod
+  before_script:
+    - apk add --no-cache gcc musl-dev
   script:
     - go vet ./...
     - go test -race -coverprofile=coverage.out -covermode=atomic ./...

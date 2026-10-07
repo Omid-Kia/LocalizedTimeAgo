@@ -25,6 +25,16 @@ func TestDBSuite(t *testing.T) {
 	suite.Run(t, new(DBSuite))
 }
 
+// testPostgresHost lets CI point the live-Postgres test at a service
+// container. The GitLab Docker executor runs services as separate containers
+// reachable by alias, not on the job container's loopback.
+func testPostgresHost() string {
+	if h := os.Getenv("TEST_POSTGRES_HOST"); h != "" {
+		return h
+	}
+	return "127.0.0.1"
+}
+
 // SetupSuite loads .env so a bare `go test ./...` can reach the live Postgres
 // without the caller sourcing it first. Best-effort: in CI the file is absent,
 // APP_DATABASE_PASSWORD stays unset, and TestOpenSucceedsLivePostgres skips.
@@ -87,7 +97,7 @@ func (s *DBSuite) freePort() int {
 }
 
 func (s *DBSuite) postgresAvailable() bool {
-	conn, err := net.DialTimeout("tcp", "127.0.0.1:5432", time.Second)
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(testPostgresHost(), "5432"), time.Second)
 	if err != nil {
 		return false
 	}
@@ -133,9 +143,12 @@ func (s *DBSuite) TestCloseDoesNotPanic() {
 func (s *DBSuite) TestOpenSucceedsLivePostgres() {
 	password := os.Getenv("APP_DATABASE_PASSWORD")
 	if !s.postgresAvailable() || password == "" {
-		s.T().Skip("needs postgres on 127.0.0.1:5432 and APP_DATABASE_PASSWORD")
+		s.T().Skipf("needs postgres on %s:5432 and APP_DATABASE_PASSWORD", testPostgresHost())
 	}
 	s.cfg.Password = password
+	// Overridden here rather than in SetupTest, because TestDSNBuildsSucceeds
+	// asserts the exact DSN string built from the default host.
+	s.cfg.Host = testPostgresHost()
 
 	gormDB, err := Open(context.Background(), s.cfg)
 

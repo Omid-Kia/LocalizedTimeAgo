@@ -20,6 +20,16 @@ type CacheSuite struct {
 	cfg config.CacheConfig
 }
 
+// testRedisHost lets CI point the suite at a service container. The GitLab
+// Docker executor runs services as separate containers reachable by alias,
+// not on the job container's loopback.
+func testRedisHost() string {
+	if h := os.Getenv("TEST_REDIS_HOST"); h != "" {
+		return h
+	}
+	return "127.0.0.1"
+}
+
 func (s *CacheSuite) SetupSuite() {
 	_ = godotenv.Load("../../.env")
 }
@@ -30,7 +40,7 @@ func TestCacheSuite(t *testing.T) {
 func (s *CacheSuite) SetupTest() {
 	s.cfg = config.CacheConfig{
 		Enabled:     true,
-		Addr:        "127.0.0.1",
+		Addr:        testRedisHost(),
 		Port:        6379,
 		DB:          0,
 		TTL:         3600,
@@ -47,7 +57,7 @@ func (s *CacheSuite) freePort() int {
 }
 
 func (s *CacheSuite) cachAvailable() error {
-	conn, err := net.DialTimeout("tcp", "127.0.0.1:6379", time.Second*2)
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(testRedisHost(), "6379"), time.Second*2)
 	if err != nil {
 		return err
 	}
