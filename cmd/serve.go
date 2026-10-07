@@ -136,7 +136,7 @@ func newServer(h *handler.URLHandler, m *telemetry.Metrics, g prometheus.Gathere
 		},
 	}))
 	e.Use(middleware.RequestLogger())
-	e.Use(handler.Metrics(m))
+	e.Use(middleware.Metrics(m))
 	e.Use(echomw.Recover())
 
 	e.GET("/metrics", echo.WrapHandler(promhttp.HandlerFor(g, promhttp.HandlerOpts{})))
