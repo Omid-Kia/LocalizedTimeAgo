@@ -1,6 +1,6 @@
 variables:
   DOCKER_IMAGE: docker:stable
-  REGISTERY_HOST: registery.snapp.tech
+  REGISTRY_HOST: registry.snapp.tech
   GO_DOCKER_IMAGE: ${REGISTRY_HOST}/safety/docker/golang:1.26.6-alpine3.24
   HELM_DOCKER_IMAGE: alpine/helm:3.13.3
   GOMODCACHE: ${CI_PROJECT_DIR}/.cache/go/pkg/mod
