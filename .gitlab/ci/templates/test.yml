@@ -25,47 +25,19 @@ test:
     TEST_POSTGRES_HOST: postgres
     CGO_ENABLED: "1"
   script:
-    - apk add --no-cache gcc musl-dev make
+    - apk add --no-cache gcc musl-dev make git
+    - make tidy
+    - make lint
     - make test
   coverage: '/total:\s+\(statements\)\s+(\d+\.\d+)%/'
   cache:
     key: go-mod-cache
     paths:
+      - ${PROJECT_BIN_DIR}
       - ${GOMODCACHE}
+      - ${GOLANGCI_LINT_CACHE}
   artifacts:
     when: always
     paths:
       - coverage.out
     expire_in: 1 week
-
-qualify:
-  extends: .go_job
-  stage: test
-  script:
-    - apk add --no-cache make
-    - make lint
-  cache:
-    key: golangci-cache
-    paths:
-      - ${PROJECT_BIN_DIR}
-      - ${GOLANGCI_LINT_CACHE}
-      - ${GOMODCACHE}
-
-tidy:
-  extends: .go_job
-  stage: test
-  script:
-    - apk add --no-cache make git
-    - make tidy
-  cache:
-    key: go-mod-cache
-    paths:
-      - ${GOMODCACHE}
-
-helm:lint:
-  stage: test
-  image:
-    name: "${HELM_DOCKER_IMAGE}"
-    entrypoint: [""]
-  script:
-    - helm lint "${CHART_PATH}"

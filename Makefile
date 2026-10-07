@@ -12,7 +12,7 @@ test:
 	go tool cover -func=coverage.out | tail -1
 
 lint:
-	@test -x $(PROJECT_BIN_DIR)/golangci-lint || \
+	@$(PROJECT_BIN_DIR)/golangci-lint --version 2>/dev/null | grep -q $(patsubst v%,%,$(GOLANGCI_VERSION)) || \
 		GOBIN=$(PROJECT_BIN_DIR) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_VERSION)
 	$(PROJECT_BIN_DIR)/golangci-lint run ./...
 

@@ -34,5 +34,11 @@ docs/
 .idea/
 .vscode/
 
+# Build artifacts
+/omid-onboarding-go
+/bin/
+*.tgz
+coverage.out
+
 # NOTE: go.mod and go.sum are intentionally NOT ignored.
 # go.sum holds the checksums that make builds reproducible and verifiable.
