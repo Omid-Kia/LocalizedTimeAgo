@@ -27,8 +27,9 @@ import (
 
 var port int
 
-//go:embed web/repo-chain.html
 var demoPage string
+
+var homePage string
 
 var serveCmd = &cobra.Command{
 	Use:   "serve",
@@ -153,6 +154,9 @@ func newServer(h *handler.URLHandler, m *telemetry.Metrics, g prometheus.Gathere
 	})
 	e.GET("/demo", func(c echo.Context) error {
 		return c.HTML(http.StatusOK, demoPage)
+	})
+	e.GET("/", func(c echo.Context) error {
+		return c.HTML(http.StatusOK, homePage)
 	})
 
 	api := e.Group("/api")

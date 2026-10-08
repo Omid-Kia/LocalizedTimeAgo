@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>URL Shortener</title>
+<style>
+  :root {
+    --bg: #f2f5f7;
+    --card: #ffffff;
+    --fg: #15212b;
+    --muted: #5d6d7a;
+    --line: #d5dde3;
+    --accent: #00799a;
+    --on-accent: #ffffff;
+    --bad: #b8382a;
+    --good: #1d7f48;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e151b; --card: #16212a; --fg: #e3eaf0; --muted: #8fa0ae; --line: #2a3945;
+      --accent: #3cc3e4; --on-accent: #08141a; --bad: #ff7466; --good: #4cc884;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    padding: 24px 16px; background: var(--bg); color: var(--fg);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { width: 100%; max-width: 560px; display: grid; gap: 20px; }
+  h1 { margin: 0; font-size: 26px; letter-spacing: -0.01em; }
+  .sub { margin: 4px 0 0; color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; display: grid; gap: 14px; }
+  label { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  input {
+    flex: 1 1 260px; min-width: 0; font: inherit; color: var(--fg); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 8px; padding: 11px 12px;
+  }
+  input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
+  button, .btn {
+    font: 600 14px/1 system-ui, sans-serif; border-radius: 8px; padding: 12px 16px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--card); color: var(--fg); text-decoration: none;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  button:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  .error { color: var(--bad); font-size: 14px; margin: 0; }
+  .result { border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 10px; }
+  .short {
+    font: 500 16px/1.4 ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap: anywhere;
+    background: var(--bg); border-radius: 8px; padding: 10px 12px;
+  }
+  .long { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; margin: 0; }
+  .copied { color: var(--good); }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"
+        integrity="sha384-DGyLxAyjq0f9SPpVevD6IgztCFlnMF6oW/XQGmfe+IsZ8TqEiDrcHkMLKI6fiB/Z" crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"
+        integrity="sha384-gTGxhz21lVGYNMcdJOyq01Edg0jhn/c22nsx0kyqP0TxaV5WVdsSH1fSDUf5YJj1" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.umd.js"
+        integrity="sha384-toVdrLSMaw7Y55MowcKqkmFL/Ek6Sky62NOk0b5sDDZBu2wcoPyyQUt9unDVjXhL" crossorigin="anonymous"></script>
+<script>
+  const { useState } = React;
+  // htm gives JSX-like syntax without a build step: html`<div>${value}</div>`
+  const html = htm.bind(React.createElement);
+
+  // Same origin as the Go server, so no CORS and no base URL needed.
+  const API = "/api/v1/urls";
+
+  // The backend rejects URLs without a scheme (service.validate), so add https:// if missing.
+  function normalize(raw) {
+    const s = raw.trim();
+    return /^https?:\/\//i.test(s) ? s : "https://" + s;
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Fallback for non-HTTPS pages or browsers without the clipboard API.
+      const t = document.createElement("textarea");
+      t.value = text;
+      document.body.appendChild(t);
+      t.select();
+      document.execCommand("copy");
+      t.remove();
+    }
+  }
+
+  function App() {
+    const [url, setUrl] = useState("");
+    const [result, setResult] = useState(null); // { code, short_url, long_url }
+    const [error, setError] = useState("");
+    const [loading, setLoading] = useState(false);
+    const [copied, setCopied] = useState(false);
+
+    async function generate(e) {
+      e.preventDefault();
+      if (!url.trim()) return;
+      setLoading(true);
+      setError("");
+      setResult(null);
+      setCopied(false);
+      try {
+        const res = await fetch(API, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: normalize(url) }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          // errorResponse shape: { status, data: { data, message } }
+          setError(body?.data?.message || `Request failed (${res.status})`);
+          return;
+        }
+        setResult(body);
+      } catch {
+        setError("Can't reach the server. Check your connection and try again.");
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    async function copy() {
+      await copyText(result.short_url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+
+    return html`
+      <main>
+        <header>
+          <h1>URL Shortener</h1>
+          <p class="sub">Paste a long link and get a short one.</p>
+        </header>
+
+        <form class="card" onSubmit=${generate}>
+          <label for="url">Your website</label>
+          <div class="row">
+            <input
+              id="url"
+              type="text"
+              inputmode="url"
+              autocomplete="off"
+              placeholder="https://snappfood.ir/restaurant/menu/..."
+              value=${url}
+              onInput=${(e) => setUrl(e.target.value)}
+            />
+            <button class="primary" type="submit" disabled=${loading || !url.trim()}>
+              ${loading ? "Generating…" : "Generate"}
+            </button>
+          </div>
+
+          ${error && html`<p class="error" role="alert">${error}</p>`}
+
+          ${result && html`
+            <div class="result" aria-live="polite">
+              <label>Short link</label>
+              <div class="short">${result.short_url}</div>
+              <p class="long">→ ${result.long_url}</p>
+              <div class="row">
+                <button type="button" onClick=${copy}>
+                  ${copied ? html`<span class="copied">Copied</span>` : "Copy"}
+                </button>
+                <a class="btn" href=${result.short_url} target="_blank" rel="noopener noreferrer">Go to</a>
+              </div>
+            </div>
+          `}
+        </form>
+      </main>
+    `;
+  }
+
+  ReactDOM.createRoot(document.getElementById("root")).render(html`<${App} />`);
+</script>
+</body>
+</html>
