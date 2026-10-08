@@ -1,11 +1,3 @@
-.go_job:
-  image: "${GO_DOCKER_IMAGE}"
-  before_script:
-    - echo -e "machine gitlab.snapp.ir login gitlab-ci-token password ${CI_JOB_TOKEN}" > ~/.netrc
-    - chmod 600 ~/.netrc
-    - export GOPROXY="${GO_PROXY}"
-    - export GOSUMDB="${GO_SUMDB}"
-
 test:
   extends: .go_job
   stage: test

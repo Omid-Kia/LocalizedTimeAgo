@@ -1,8 +1,7 @@
 compile:
   extends: .go_job
   stage: compile
-  dependencies:
-    - test
+  dependencies: []
   script:
     - apk add --no-cache make
     - make buildLinux
