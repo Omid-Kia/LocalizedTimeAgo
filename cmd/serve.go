@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"errors"
 	"fmt"
 	"net/http"
@@ -25,6 +26,9 @@ import (
 )
 
 var port int
+
+//go:embed web/repo-chain.html
+var demoPage string
 
 var serveCmd = &cobra.Command{
 	Use:   "serve",
@@ -146,6 +150,9 @@ func newServer(h *handler.URLHandler, m *telemetry.Metrics, g prometheus.Gathere
 	e.GET("/metrics", echo.WrapHandler(promhttp.HandlerFor(g, promhttp.HandlerOpts{})))
 	e.GET("/health", func(c echo.Context) error {
 		return c.JSON(http.StatusOK, map[string]string{"status": "success"})
+	})
+	e.GET("/demo", func(c echo.Context) error {
+		return c.HTML(http.StatusOK, demoPage)
 	})
 
 	api := e.Group("/api")

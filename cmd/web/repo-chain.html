@@ -1,0 +1,742 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Repository Chain Simulator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: control bar, then four layer cards left→right in call order (Redis → Async → Postgres), packets fly between them; trace log below. */
+:root {
+  --bg: #eef2f5;
+  --surface: #ffffff;
+  --surface-2: #f5f8fa;
+  --fg: #142029;
+  --muted: #5a6b78;
+  --line: #d4dde4;
+  --accent: #00799a;
+  --on-accent: #ffffff;
+  --redis: #c23b2a;
+  --async: #9a6300;
+  --pg: #2c5d97;
+  --good: #1d7f48;
+  --bad: #c0392b;
+  --warn: #a86400;
+  --font-display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d141a; --surface: #152029; --surface-2: #1a2732; --fg: #e2e9ef; --muted: #8d9eac;
+    --line: #273642; --accent: #3cc3e4; --on-accent: #08141a; --redis: #ff7d69; --async: #eeb04a;
+    --pg: #7ea9e4; --good: #4cc884; --bad: #ff6f61; --warn: #f0aa4a; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d141a; --surface: #152029; --surface-2: #1a2732; --fg: #e2e9ef; --muted: #8d9eac;
+  --line: #273642; --accent: #3cc3e4; --on-accent: #08141a; --redis: #ff7d69; --async: #eeb04a;
+  --pg: #7ea9e4; --good: #4cc884; --bad: #ff6f61; --warn: #f0aa4a; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.5 var(--font-body); }
+.wrap { max-width: 1240px; margin: 0 auto; padding-inline: 20px; padding-block: 28px 48px; display: grid; gap: 20px; }
+@media (max-width: 560px) { .wrap { padding-inline: 16px; } }
+h1 { font: 700 clamp(22px, 3.4vw, 32px)/1.1 var(--font-display); margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+h1 .arrow { color: var(--muted); font-weight: 600; }
+.lede { margin: 6px 0 0; color: var(--muted); max-width: 68ch; }
+code, .mono { font-family: var(--font-mono); font-size: 0.92em; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.label { font: 600 11px/1 var(--font-body); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+
+/* controls */
+.controls { display: grid; gap: 14px; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+button, select { font: 500 13px/1 var(--font-body); color: var(--fg); background: var(--surface-2); border: 1px solid var(--line); border-radius: 7px; padding: 9px 12px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button:focus-visible, select:focus-visible, input:focus-visible + .sw { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+button.danger { color: var(--bad); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+select { font-family: var(--font-mono); max-width: 100%; }
+.group { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.sep { width: 1px; align-self: stretch; background: var(--line); }
+.toggle { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; font-weight: 500; }
+.toggle input { position: absolute; opacity: 0; pointer-events: none; }
+.sw { width: 32px; height: 18px; border-radius: 99px; background: var(--line); position: relative; transition: background .2s; flex: none; }
+.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); transition: transform .2s; }
+.toggle input:checked + .sw { background: var(--bad); }
+.toggle input:checked + .sw.warn { background: var(--warn); }
+.toggle input:checked + .sw::after { transform: translateX(14px); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; padding: 8px 10px; background: var(--surface-2); }
+.seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+
+/* scenarios */
+.scen { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .scen { grid-template-columns: minmax(0, 1fr); } }
+.scen-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.scen-list button { padding: 8px 11px; }
+.scen-list button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--surface); }
+.caption { min-width: 0; border-left: 2px solid var(--line); padding-left: 14px; }
+.caption h2 { font: 700 16px/1.25 var(--font-display); margin: 4px 0 6px; }
+.caption p { margin: 0; max-width: 64ch; }
+
+/* stage */
+.stage { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 30px; }
+@media (max-width: 960px) { .stage { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .stage { grid-template-columns: minmax(0, 1fr); gap: 26px; } }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 0; min-width: 0; display: flex; flex-direction: column; transition: box-shadow .25s; }
+.card.flash-good { box-shadow: 0 0 0 2px var(--good); }
+.card.flash-bad { box-shadow: 0 0 0 2px var(--bad); }
+.card.down { background: var(--surface-2); }
+.port { padding: 12px 14px 10px; border-bottom: 1px solid var(--line); display: grid; gap: 4px; }
+.name { display: flex; align-items: center; gap: 8px; font: 700 15px/1.2 var(--font-display); }
+.sq { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.file { font: 12px var(--font-mono); color: var(--muted); }
+.role { font-size: 12.5px; color: var(--muted); }
+.pill { margin-left: auto; font: 600 10.5px/1 var(--font-body); letter-spacing: .06em; text-transform: uppercase; padding: 4px 7px; border-radius: 99px; border: 1px solid currentColor; }
+.pill.up { color: var(--good); } .pill.down { color: var(--bad); } .pill.slow { color: var(--warn); }
+.body { padding: 12px 14px 14px; display: grid; gap: 12px; min-width: 0; }
+.stats { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+.stats b { color: var(--fg); font: 500 13px var(--font-mono); font-variant-numeric: tabular-nums; }
+.list { display: grid; gap: 6px; min-width: 0; }
+.empty { color: var(--muted); font-size: 12.5px; font-style: italic; }
+.kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: center; font-size: 12.5px; min-width: 0; }
+.kv .k { font-family: var(--font-mono); font-size: 12px; }
+.kv .v { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.key { display: grid; gap: 3px; min-width: 0; }
+.key .top { display: flex; justify-content: space-between; gap: 8px; font: 12px var(--font-mono); }
+.key .top span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
+.bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--redis); }
+.slots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.slot { height: 26px; border: 1px dashed var(--line); border-radius: 5px; font: 11px/24px var(--font-mono); text-align: center; color: var(--muted); overflow: hidden; }
+.slot.full { border: 1px solid var(--async); color: var(--fg); background: color-mix(in srgb, var(--async) 12%, transparent); }
+.slot.lost { border: 1px solid var(--bad); color: var(--bad); text-decoration: line-through; }
+.blocked { font-size: 12.5px; color: var(--warn); font-weight: 600; }
+.wk { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 8px; align-items: center; font-size: 12.5px; padding: 4px 6px; border-radius: 6px; background: var(--surface-2); }
+.wk .id { font: 500 11px var(--font-mono); color: var(--muted); }
+.wk.busy .st { color: var(--async); font-family: var(--font-mono); font-size: 12px; }
+.wk.lost .st { color: var(--bad); }
+.wk .st { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.resp { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: center; font-size: 12.5px; min-width: 0; }
+.resp .v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 12px; min-width: 0; }
+.code { font: 600 11px/1 var(--font-mono); padding: 4px 6px; border-radius: 5px; color: var(--on-accent); background: var(--muted); }
+.code.s2 { background: var(--good); } .code.s3 { background: var(--accent); } .code.s4 { background: var(--warn); } .code.s5 { background: var(--bad); }
+.note { font-size: 12px; color: var(--muted); }
+.failed { font: 12px var(--font-mono); color: var(--bad); overflow-wrap: anywhere; }
+
+/* packets */
+.overlay { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+.dot { position: absolute; left: 0; top: 0; font: 500 11px/1 var(--font-mono); padding: 5px 8px; border-radius: 99px; white-space: nowrap; background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 8px rgb(0 0 0 / .18); }
+.dot.ok { background: var(--good); } .dot.bad { background: var(--bad); } .dot.job { background: var(--async); }
+
+/* log */
+.log { max-height: 360px; overflow: auto; display: grid; align-content: start; margin-top: 10px; }
+.ln { display: grid; grid-template-columns: 52px 72px minmax(0, 1fr) auto; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; align-items: baseline; }
+.ln:first-child { border-top: 0; }
+.ln .t { font: 12px var(--font-mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.ln .tag { font: 600 10.5px/1 var(--font-body); text-transform: uppercase; letter-spacing: .06em; }
+.ln .ref { font: 12px var(--font-mono); color: var(--muted); white-space: nowrap; }
+.ln.good .m { color: var(--good); } .ln.bad .m { color: var(--bad); } .ln.warn .m { color: var(--warn); }
+@media (max-width: 640px) { .ln { grid-template-columns: 46px minmax(0, 1fr); } .ln .tag { grid-column: 2; } .ln .m { grid-column: 2; } .ln .ref { grid-column: 2; white-space: normal; } }
+.foot { color: var(--muted); font-size: 12.5px; max-width: 90ch; }
+.foot p { margin: 4px 0; }
+@media (prefers-reduced-motion: reduce) { .card, .sw, .sw::after { transition: none; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Redis <span class="arrow">→</span> Async <span class="arrow">→</span> Postgres</h1>
+    <p class="lede">Each layer implements <code>URLRepository</code> and wraps the next one. The service only sees the outer layer. Send requests, break things, and watch where each call goes.</p>
+  </header>
+
+  <section class="panel controls" aria-label="Controls">
+    <div class="row">
+      <div class="group">
+        <button class="primary" id="btn-shorten">Shorten a URL</button>
+        <button id="btn-burst">Shorten 14 at once</button>
+      </div>
+      <div class="sep" aria-hidden="true"></div>
+      <div class="group">
+        <label class="label" for="sel-code">Open</label>
+        <select id="sel-code"></select>
+        <button id="btn-open">Open link</button>
+      </div>
+    </div>
+    <div class="row">
+      <label class="toggle"><input type="checkbox" id="t-redisDown"><span class="sw"></span>Redis down</label>
+      <label class="toggle"><input type="checkbox" id="t-pgDown"><span class="sw"></span>Postgres down</label>
+      <label class="toggle"><input type="checkbox" id="t-pgSlow"><span class="sw warn"></span>Postgres slow</label>
+      <div class="sep" aria-hidden="true"></div>
+      <button id="btn-expire">Skip 1 hour (expire cache)</button>
+      <button class="danger" id="btn-shutdown">Shut down server</button>
+      <button id="btn-reset">Reset</button>
+      <div class="group" style="margin-left:auto">
+        <span class="label">Speed</span>
+        <div class="seg" role="group" aria-label="Speed">
+          <button data-speed="0.5" id="sp-05">0.5×</button>
+          <button data-speed="1" id="sp-1" aria-pressed="true">1×</button>
+          <button data-speed="2" id="sp-2">2×</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel scen" aria-label="Guided scenarios">
+    <div>
+      <span class="label">Guided scenarios</span>
+      <div class="scen-list" id="scen-list"></div>
+    </div>
+    <div class="caption" aria-live="polite">
+      <span class="label" id="cap-step">Free play</span>
+      <h2 id="cap-title">Pick a scenario or use the controls</h2>
+      <p id="cap-text">Start with “Happy path”. Every step also appears in the trace log with the file and line that runs it.</p>
+    </div>
+  </section>
+
+  <section class="stage" id="stage" aria-label="Layers">
+    <article class="card" id="c-client">
+      <div class="port" id="p-client">
+        <div class="name"><span class="sq" style="background:var(--accent)"></span>Handler + service<span class="pill up" id="pill-client">running</span></div>
+        <div class="file">handler/url.go · service/url.go</div>
+        <div class="role">POST /api/v1/urls → 201 · GET /:code → 302</div>
+      </div>
+      <div class="body" id="b-client"></div>
+    </article>
+    <article class="card" id="c-redis">
+      <div class="port" id="p-redis">
+        <div class="name"><span class="sq" style="background:var(--redis)"></span>RedisURLRepo<span class="pill up" id="pill-redis">up</span></div>
+        <div class="file">repository/url_redis.go</div>
+        <div class="role">Cache-aside reads, write-through saves</div>
+      </div>
+      <div class="body" id="b-redis"></div>
+    </article>
+    <article class="card" id="c-async">
+      <div class="port" id="p-async">
+        <div class="name"><span class="sq" style="background:var(--async)"></span>AsyncURLRepo<span class="pill up" id="pill-async">open</span></div>
+        <div class="file">repository/url_async.go</div>
+        <div class="role">Buffered channel + 4 worker goroutines</div>
+      </div>
+      <div class="body" id="b-async"></div>
+    </article>
+    <article class="card" id="c-pg">
+      <div class="port" id="p-pg">
+        <div class="name"><span class="sq" style="background:var(--pg)"></span>URLPostgresRepo<span class="pill up" id="pill-pg">up</span></div>
+        <div class="file">repository/url_postgres.go</div>
+        <div class="role">Source of truth · table <span class="mono">urls</span></div>
+      </div>
+      <div class="body" id="b-pg"></div>
+    </article>
+    <div class="overlay" id="overlay" aria-hidden="true"></div>
+  </section>
+
+  <section class="panel" aria-label="Trace log">
+    <div class="row" style="justify-content:space-between">
+      <span class="label">Trace log · newest first</span>
+      <button id="btn-clear">Clear log</button>
+    </div>
+    <div class="log" id="log"></div>
+  </section>
+
+  <footer class="foot">
+    <p>Scaled for the demo: the queue shows 8 slots (config <code>queue_size: 256</code>), TTL 3600&nbsp;s plays in 30&nbsp;s at 1×, and the shutdown timeout is a few seconds. The logic follows the real code: <code>Save</code> returns <code>nil</code> as soon as the job is queued, Redis errors fall through, not-found results are not cached, and <code>Stop</code> closes the channel once and races the WaitGroup against the shutdown context.</p>
+  </footer>
+</div>
+
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s);
+  const CAP = 8, TTL = 3600, TTL_REAL_MS = 30000, HOP_MS = 720;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const URLS = [
+    "https://snappfood.ir/restaurant/menu/akbar-joojeh-r-0lq9x2",
+    "https://snapp.ir/careers/backend-engineer-golang",
+    "https://snapptrip.com/hotels/kish/dariush-grand",
+    "https://snappfood.ir/supermarket/hyperstar-v-3k2p7",
+    "https://snapp.ir/blog/new-ride-options-tehran",
+    "https://snappfood.ir/restaurant/menu/pizza-paeizan-r-9xk2m",
+    "https://snapptrip.com/flights/thr-mhd/2026-11-02",
+    "https://snapp.ir/support/lost-item",
+  ];
+  const TAG = { handler: ["Handler", "var(--accent)"], service: ["Service", "var(--accent)"], redis: ["Redis", "var(--redis)"], async: ["Async", "var(--async)"], pg: ["Postgres", "var(--pg)"] };
+
+  class Cancelled extends Error {}
+  let S = null, urlIdx = 0, runningScenario = null;
+
+  function fresh() {
+    return {
+      epoch: (S ? S.epoch : 0) + 1, speed: S ? S.speed : 1,
+      redisDown: false, pgDown: false, pgSlow: false,
+      serverUp: true, closed: false, exited: false, inflight: 0,
+      cache: new Map(), queue: [], senders: [], receivers: [], rows: new Map(),
+      workers: [1, 2, 3, 4].map((id) => ({ id, job: null, exited: false, lost: false })),
+      alive: 4, wgWaiters: [], responses: [], codes: [], failed: [], lostQ: [],
+      c: { hit: 0, miss: 0, cerr: 0, ok: 0, exists: 0, aerr: 0 },
+      t0: performance.now(),
+    };
+  }
+  const check = (ep) => { if (ep !== S.epoch || S.exited) throw new Cancelled(); };
+  const sleep = async (ep, ms) => { await new Promise((r) => setTimeout(r, ms / S.speed)); check(ep); };
+  const waitFor = async (ep, pred) => { while (!pred()) await sleep(ep, 100); };
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const short = (u) => u.replace(/^https?:\/\//, "");
+
+  function genCode() {
+    const a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    const b = new Uint8Array(9); crypto.getRandomValues(b);
+    return Array.from(b, (x) => a[x % 62]).join("");
+  }
+
+  /* ---------- log ---------- */
+  function log(layer, msg, ref = "", tone = "") {
+    const el = document.createElement("div");
+    el.className = "ln " + tone;
+    const t = ((performance.now() - S.t0) / 1000).toFixed(1);
+    const [name, color] = TAG[layer];
+    el.innerHTML = `<span class="t">+${t}s</span><span class="tag" style="color:${color}">${name}</span><span class="m">${esc(msg)}</span><span class="ref">${esc(ref)}</span>`;
+    const box = $("#log"); box.prepend(el);
+    while (box.children.length > 120) box.lastChild.remove();
+  }
+
+  /* ---------- packets ---------- */
+  const portEl = (n) => n.startsWith("w") ? document.getElementById("wk-" + n.slice(1)) : document.getElementById("p-" + n);
+  function center(el, dy) {
+    const r = el.getBoundingClientRect(), s = $("#stage").getBoundingClientRect();
+    return [r.left - s.left + r.width / 2, r.top - s.top + r.height / 2 + dy];
+  }
+  async function hop(ep, from, to, label, kind = "") {
+    check(ep);
+    const fe = portEl(from), te = portEl(to);
+    if (!fe || !te) return;
+    const dy = (kind === "" || kind === "job") ? -14 : 14;
+    const a = center(fe, dy), b = center(te, dy);
+    const d = document.createElement("div");
+    d.className = "dot " + kind; d.textContent = label;
+    $("#overlay").appendChild(d);
+    const w = d.offsetWidth / 2, h = d.offsetHeight / 2;
+    const anim = d.animate(
+      [{ transform: `translate(${a[0] - w}px, ${a[1] - h}px)` }, { transform: `translate(${b[0] - w}px, ${b[1] - h}px)` }],
+      { duration: reduced ? 150 : HOP_MS / S.speed, easing: "cubic-bezier(.45,0,.25,1)", fill: "forwards" });
+    try { await anim.finished; } catch (e) {}
+    d.remove();
+    check(ep);
+  }
+  function flash(card, tone) {
+    const el = document.getElementById("c-" + card);
+    el.classList.add("flash-" + tone);
+    setTimeout(() => el.classList.remove("flash-" + tone), 650);
+  }
+
+  /* ---------- channel: chan job with capacity CAP ---------- */
+  function admit() {
+    while (S.senders.length && S.queue.length < CAP) { const s = S.senders.shift(); S.queue.push(s.job); s.res(); }
+  }
+  function dispatch() {
+    while (S.receivers.length && S.queue.length) { const r = S.receivers.shift(); const j = S.queue.shift(); admit(); r(j); }
+    if (S.closed && !S.queue.length) while (S.receivers.length) S.receivers.shift()(null);
+    render();
+  }
+  async function send(ep, job) {
+    if (S.queue.length < CAP && !S.senders.length) { S.queue.push(job); dispatch(); return; }
+    await new Promise((res) => S.senders.push({ job, res }));
+    check(ep); dispatch();
+  }
+  function recv() {
+    if (S.queue.length) { const j = S.queue.shift(); admit(); render(); return Promise.resolve(j); }
+    if (S.closed) return Promise.resolve(null);
+    return new Promise((res) => S.receivers.push(res));
+  }
+
+  /* ---------- worker goroutine ---------- */
+  async function worker(ep, w) {
+    try {
+      for (;;) {
+        const j = await recv();
+        check(ep);
+        if (!j) {
+          w.exited = true; S.alive--;
+          log("async", `w${w.id}: channel closed and empty, for-range ends, wg.Done()`, "url_async.go:45-46");
+          render();
+          if (S.alive === 0) S.wgWaiters.splice(0).forEach((f) => f());
+          return;
+        }
+        w.job = j; render();
+        log("async", `w${w.id} took ${j.code} off the queue (depth ${S.queue.length})`, "url_async.go:46");
+        await hop(ep, "w" + w.id, "pg", "INSERT " + j.code, "job");
+        await sleep(ep, S.pgDown ? 500 : S.pgSlow ? 6000 : 900);
+        if (S.pgDown) {
+          S.c.aerr++; S.failed.unshift(j.code);
+          log("async", `INSERT ${j.code} failed: connection refused. Logged only; the user already got 201`, "url_async.go:98-101", "bad");
+          flash("pg", "bad");
+        } else if (S.rows.has(j.code)) {
+          S.c.exists++;
+          log("async", `${j.code} already exists → ErrExists`, "url_async.go:95", "warn");
+        } else {
+          S.rows.set(j.code, { url: j.url });
+          S.c.ok++;
+          log("pg", `INSERT ${j.code} committed`, "url_postgres.go:26", "good");
+          flash("pg", "good");
+        }
+        w.job = null; render();
+      }
+    } catch (e) { if (!(e instanceof Cancelled)) console.error(e); }
+  }
+
+  /* ---------- requests ---------- */
+  function respond(code, text) {
+    S.responses.unshift({ code, text });
+    S.responses.length = Math.min(S.responses.length, 5);
+    render();
+  }
+  function cacheSet(code, url) { S.cache.set(code, { url, left: TTL }); render(); }
+
+  async function shorten(ep = S.epoch) {
+    if (!S.serverUp) {
+      respond("ERR", "connection refused");
+      log("handler", "POST rejected: server is shutting down", "cmd/serve.go:106", "bad");
+      return null;
+    }
+    const url = URLS[urlIdx++ % URLS.length], code = genCode();
+    S.inflight++; render();
+    try {
+      log("handler", `POST /api/v1/urls  ${short(url)}`, "handler/url.go");
+      log("service", `generateCode → ${code}, repo.Save(...)`, "service/url.go");
+      await hop(ep, "client", "redis", "Save " + code);
+      log("redis", "Save: call next.Save first, cache only on success", "url_redis.go:43");
+      await hop(ep, "redis", "async", "Save " + code);
+      if (S.queue.length >= CAP || S.senders.length) {
+        log("async", `queue full (${CAP}/${CAP}). r.jobs <- job blocks and ignores ctx. Request is stuck`, "url_async.go:106", "warn");
+      }
+      await send(ep, { code, url });
+      log("async", `job queued (depth ${S.queue.length}); only the trace ID is copied, not ctx`, "url_async.go:106-110");
+      await hop(ep, "async", "redis", "nil", "ok");
+      log("async", "Save returns nil. The row is NOT in Postgres yet", "url_async.go:111");
+      if (S.redisDown) {
+        S.c.cerr++;
+        log("redis", "SET failed (Redis down). Logged and ignored, request still succeeds", "url_redis.go:96-98", "bad");
+        flash("redis", "bad");
+      } else {
+        cacheSet(code, url);
+        log("redis", `SET url:${code} EX 3600 (write-through)`, "url_redis.go:47,96", "good");
+        flash("redis", "good");
+      }
+      await hop(ep, "redis", "client", "201", "ok");
+      S.codes.unshift(code); refreshSelect(code);
+      respond("201", `localhost:8080/${code}`);
+      return code;
+    } catch (e) { if (!(e instanceof Cancelled)) throw e; return null; }
+    finally { if (ep === S.epoch) { S.inflight--; render(); } }
+  }
+
+  async function openLink(ep, code) {
+    if (!code) return;
+    if (!S.serverUp) {
+      respond("ERR", "connection refused");
+      log("handler", `GET /${code} rejected: server is shutting down`, "cmd/serve.go:106", "bad");
+      return;
+    }
+    S.inflight++; render();
+    try {
+      log("handler", `GET /${code}`, "handler/url.go:102");
+      await hop(ep, "client", "redis", "Get " + code);
+      if (S.redisDown) {
+        S.c.cerr++;
+        log("redis", "GET failed (Redis down) → fall through to next. Slower, not broken", "url_redis.go:72-75", "bad");
+        flash("redis", "bad");
+      } else {
+        const hit = S.cache.get(code);
+        if (hit) {
+          S.c.hit++; render();
+          log("redis", `GET url:${code} → hit. Postgres not touched`, "url_redis.go:58-63", "good");
+          flash("redis", "good");
+          await hop(ep, "redis", "client", "302", "ok");
+          respond("302", "→ " + short(hit.url));
+          return;
+        }
+        S.c.miss++; render();
+        log("redis", `GET url:${code} → redis.Nil (miss)`, "url_redis.go:69-71");
+      }
+      await hop(ep, "redis", "async", "GetByCode");
+      log("async", "GetByCode passes straight through", "url_async.go:115");
+      await hop(ep, "async", "pg", "SELECT");
+      log("pg", `SELECT * FROM urls WHERE code = '${code}' LIMIT 1`, "url_postgres.go:42");
+      await sleep(ep, 300);
+      if (S.pgDown) {
+        log("pg", "query failed: connection refused", "url_postgres.go:47", "bad");
+        flash("pg", "bad");
+        await hop(ep, "pg", "async", "error", "bad");
+        await hop(ep, "async", "redis", "error", "bad");
+        await hop(ep, "redis", "client", "500", "bad");
+        respond("500", "internal server error");
+        return;
+      }
+      const row = S.rows.get(code);
+      if (!row) {
+        log("pg", "gorm.ErrRecordNotFound → ErrNotFound", "url_postgres.go:43-45", "warn");
+        await hop(ep, "pg", "async", "ErrNotFound", "bad");
+        await hop(ep, "async", "redis", "ErrNotFound", "bad");
+        log("redis", "error returned as-is. Not-found is NOT cached, so the next try hits Postgres again", "url_redis.go:78-79", "warn");
+        await hop(ep, "redis", "client", "404", "bad");
+        respond("404", `/${code} not found`);
+        return;
+      }
+      log("pg", "row found", "url_postgres.go:51", "good");
+      await hop(ep, "pg", "async", "row", "ok");
+      await hop(ep, "async", "redis", "row", "ok");
+      if (S.redisDown) {
+        S.c.cerr++;
+        log("redis", "refill SET failed. Ignored", "url_redis.go:96-98", "bad");
+      } else {
+        cacheSet(code, row.url);
+        log("redis", `refill: SET url:${code} EX 3600. Next click is a hit`, "url_redis.go:81", "good");
+        flash("redis", "good");
+      }
+      await hop(ep, "redis", "client", "302", "ok");
+      respond("302", "→ " + short(row.url));
+    } catch (e) { if (!(e instanceof Cancelled)) throw e; }
+    finally { if (ep === S.epoch) { S.inflight--; render(); } }
+  }
+
+  async function shutdown(ep = S.epoch) {
+    if (!S.serverUp) return;
+    S.serverUp = false; render();
+    log("handler", "SIGTERM. server.Shutdown: refuse new requests, let in-flight ones finish", "cmd/serve.go:101-106", "warn");
+    await waitFor(ep, () => S.inflight === 0);
+    log("async", "Stop: close(r.jobs) inside sync.Once. Workers drain what is left, then exit", "url_async.go:63-65", "warn");
+    S.closed = true; dispatch();
+    const done = S.alive === 0 ? Promise.resolve("done") : new Promise((r) => S.wgWaiters.push(() => r("done")));
+    const limit = new Promise((r) => setTimeout(() => r("timeout"), 4500 / S.speed));
+    log("async", "select { case <-done: … case <-ctx.Done(): … } with wg.Wait() in its own goroutine", "url_async.go:67-81");
+    const res = await Promise.race([done, limit]);
+    check(ep);
+    if (res === "done") {
+      log("async", "all workers exited. Queue drained, Stop returns nil", "url_async.go:75-77", "good");
+    } else {
+      const queued = S.queue.map((j) => j.code);
+      const busy = S.workers.filter((w) => w.job).map((w) => w.job.code);
+      S.lostQ = queued; S.workers.forEach((w) => { if (w.job) w.lost = true; });
+      log("async", `ctx.Done() won. ${queued.length + busy.length} job(s) never reach Postgres: ${[...busy, ...queued].join(", ")}`, "url_async.go:78-80", "bad");
+    }
+    S.exited = true; render();
+    log("handler", "process exited. Press Reset to start again", "cmd/serve.go:123");
+  }
+
+  function expireAll() {
+    if (!S.cache.size) { log("redis", "nothing cached to expire"); return; }
+    for (const k of S.cache.keys()) log("redis", `TTL hit 0 → url:${k} deleted`, "url_redis.go:96");
+    S.cache.clear(); render();
+  }
+
+  /* ---------- render ---------- */
+  function render() {
+    // client
+    $("#pill-client").textContent = S.exited ? "exited" : S.serverUp ? "running" : "stopping";
+    $("#pill-client").className = "pill " + (S.serverUp ? "up" : "down");
+    $("#b-client").innerHTML =
+      `<div class="stats"><span>in flight <b>${S.inflight}</b></span><span>links <b>${S.codes.length}</b></span></div>` +
+      (S.responses.length
+        ? `<div class="list">${S.responses.map((r) => `<div class="resp"><span class="code s${r.code[0]}">${r.code}</span><span class="v" title="${esc(r.text)}">${esc(r.text)}</span></div>`).join("")}</div>`
+        : `<div class="empty">No responses yet</div>`);
+    // redis
+    const rp = $("#pill-redis");
+    rp.textContent = S.redisDown ? "down" : "up"; rp.className = "pill " + (S.redisDown ? "down" : "up");
+    $("#c-redis").classList.toggle("down", S.redisDown);
+    const keys = [...S.cache.entries()].slice(-6).reverse();
+    $("#b-redis").innerHTML =
+      `<div class="stats"><span>hit <b>${S.c.hit}</b></span><span>miss <b>${S.c.miss}</b></span><span>error <b>${S.c.cerr}</b></span></div>` +
+      (keys.length
+        ? `<div class="list">${keys.map(([k, v]) => `<div class="key"><div class="top"><span>url:${k}</span><span>${Math.ceil(v.left)}s</span></div><div class="bar"><i style="width:${(v.left / TTL) * 100}%"></i></div></div>`).join("")}</div>`
+        : `<div class="empty">${S.redisDown ? "Unreachable. Every call falls through" : "No keys cached"}</div>`);
+    // async
+    const ap = $("#pill-async");
+    ap.textContent = S.exited ? "stopped" : S.closed ? "closed" : "open";
+    ap.className = "pill " + (S.closed ? "down" : "up");
+    let slots = "";
+    for (let i = 0; i < CAP; i++) {
+      const j = S.queue[i];
+      const lost = j && S.lostQ.includes(j.code);
+      slots += `<div class="slot ${j ? (lost ? "lost" : "full") : ""}">${j ? j.code.slice(0, 5) : ""}</div>`;
+    }
+    const wk = S.workers.map((w) => {
+      const cls = w.lost ? "lost" : w.job ? "busy" : "";
+      const st = w.lost ? `lost: ${w.job.code}` : w.job ? `INSERT ${w.job.code}` : w.exited ? "exited" : "idle, waiting on range";
+      return `<div class="wk ${cls}" id="wk-${w.id}"><span class="id">w${w.id}</span><span class="st">${st}</span></div>`;
+    }).join("");
+    $("#b-async").innerHTML =
+      `<div class="stats"><span>depth <b>${S.queue.length}/${CAP}</b></span><span>ok <b>${S.c.ok}</b></span><span>failed <b>${S.c.aerr}</b></span></div>` +
+      `<div><div class="label" style="margin-bottom:6px">jobs chan (buffered)</div><div class="slots">${slots}</div></div>` +
+      (S.senders.length ? `<div class="blocked">${S.senders.length} request(s) blocked on send</div>` : "") +
+      `<div class="list">${wk}</div>` +
+      (S.failed.length ? `<div class="failed">failed, never saved: ${S.failed.slice(0, 4).join(", ")}</div>` : "");
+    // pg
+    const pp = $("#pill-pg");
+    pp.textContent = S.pgDown ? "down" : S.pgSlow ? "slow" : "up";
+    pp.className = "pill " + (S.pgDown ? "down" : S.pgSlow ? "slow" : "up");
+    $("#c-pg").classList.toggle("down", S.pgDown);
+    const rows = [...S.rows.entries()].slice(-6).reverse();
+    $("#b-pg").innerHTML =
+      `<div class="stats"><span>rows <b>${S.rows.size}</b></span></div>` +
+      (rows.length
+        ? `<div class="kv">${rows.map(([k, v]) => `<span class="k">${k}</span><span class="v" title="${esc(v.url)}">${esc(short(v.url))}</span>`).join("")}</div>`
+        : `<div class="empty">Table is empty</div>`) +
+      `<div class="note">A row lands here only when a worker's INSERT commits.</div>`;
+    $("#btn-shutdown").disabled = !S.serverUp;
+  }
+
+  function refreshSelect(select) {
+    const sel = $("#sel-code"), cur = select || sel.value;
+    sel.innerHTML = S.codes.map((c) => `<option value="${c}">${c}</option>`).join("") + `<option value="doesnotexist">doesnotexist</option>`;
+    sel.value = [...sel.options].some((o) => o.value === cur) ? cur : sel.options[0].value;
+  }
+  function syncToggles() { for (const k of ["redisDown", "pgDown", "pgSlow"]) $("#t-" + k).checked = S[k]; }
+  function setToggle(k, v) { S[k] = v; syncToggles(); render(); log(k === "redisDown" ? "redis" : "pg", `${k === "redisDown" ? "Redis" : "Postgres"} ${k === "pgSlow" ? (v ? "is slow (6s per INSERT)" : "back to normal speed") : v ? "is down" : "is back up"}`, "", v ? "warn" : "good"); }
+
+  /* ---------- TTL clock ---------- */
+  let last = performance.now();
+  setInterval(() => {
+    const now = performance.now(), dt = now - last; last = now;
+    if (!S || S.exited || !S.cache.size) return;
+    const dec = (dt * S.speed * TTL) / TTL_REAL_MS;
+    for (const [k, v] of S.cache) {
+      v.left -= dec;
+      if (v.left <= 0) { S.cache.delete(k); log("redis", `TTL reached 0 → url:${k} deleted by Redis`, "url_redis.go:96"); }
+    }
+    render();
+  }, 200);
+
+  /* ---------- reset ---------- */
+  function reset() {
+    S = fresh(); urlIdx = 0;
+    $("#overlay").innerHTML = "";
+    const ep = S.epoch;
+    S.workers.forEach((w) => worker(ep, w));
+    syncToggles(); refreshSelect(); render();
+    log("async", "Start: wg.Add(1) then go r.Worker(), 4 times", "url_async.go:52-57");
+  }
+
+  /* ---------- scenarios ---------- */
+  function caption(step, title, text) { $("#cap-step").textContent = step; $("#cap-title").textContent = title; $("#cap-text").textContent = text; }
+  const SCENARIOS = [
+    { id: "happy", title: "Happy path", steps: async (ep, c) => {
+      c(1, "Shorten a link", "Save goes Redis → Async. Async queues the job and returns nil, so the user gets 201 before Postgres has the row.");
+      const code = await shorten(ep);
+      c(2, "A worker writes it", "One of the 4 workers takes the job off the channel and runs the real INSERT in the background.");
+      await waitFor(ep, () => S.rows.has(code)); await sleep(ep, 700);
+      c(3, "Open the link", "Redis already has the key from the write-through SET, so this is a hit. Postgres is never asked.");
+      await openLink(ep, code);
+      c(4, "Done", "Write: fast because it is queued. Read: fast because it is cached. Postgres only did one INSERT.");
+    }},
+    { id: "ttl", title: "TTL expires, cache refills", steps: async (ep, c) => {
+      c(1, "Shorten a link", "Key is cached with EX 3600. Watch its TTL bar count down.");
+      const code = await shorten(ep);
+      await waitFor(ep, () => S.rows.has(code)); await sleep(ep, 900);
+      c(2, "One hour passes", "TTL reaches 0 and Redis deletes url:" + code + " on its own.");
+      expireAll(); await sleep(ep, 900);
+      c(3, "Open the link: miss", "GET returns redis.Nil. The call falls through Async to Postgres, then the result is SET again with a fresh TTL.");
+      await openLink(ep, code); await sleep(ep, 600);
+      c(4, "Open again: hit", "Cache-aside refilled the key, so this click never reaches Postgres.");
+      await openLink(ep, code);
+      c(5, "Done", "TTL bounds memory and staleness. A miss costs one Postgres read and repairs the cache.");
+    }},
+    { id: "redisdown", title: "Redis is down", steps: async (ep, c) => {
+      c(1, "Redis goes down", "Every Redis call will fail. Watch whether users notice.");
+      setToggle("redisDown", true); await sleep(ep, 600);
+      const code = await shorten(ep);
+      c(2, "Save still returns 201", "The SET fails, gets logged and counted, and the request carries on. set() has no return value on purpose.");
+      await waitFor(ep, () => S.rows.has(code)); await sleep(ep, 500);
+      c(3, "Open the link", "GET fails, so the code falls through to Postgres and still redirects.");
+      await openLink(ep, code);
+      c(4, "Done", "Cache is an optimisation, not a dependency. Redis down means slower, not broken.");
+    }},
+    { id: "404", title: "404 right after create", steps: async (ep, c) => {
+      c(1, "Redis down, Postgres slow", "No cache to cover the gap, and INSERTs take 6 seconds.");
+      setToggle("redisDown", true); setToggle("pgSlow", true); await sleep(ep, 500);
+      const code = await shorten(ep);
+      c(2, "User got 201 and clicks at once", "The job is still queued or mid-INSERT, so Postgres has no row yet.");
+      await openLink(ep, code);
+      c(3, "404 on a link they just made", "This is the main async trade-off. Normally the write-through SET hides it.");
+      await waitFor(ep, () => S.rows.has(code)); await sleep(ep, 500);
+      c(4, "INSERT lands, try again", "Now Postgres has the row and the redirect works.");
+      await openLink(ep, code);
+      c(5, "Done", "Async means eventually consistent. Redis usually covers the gap, but not always.");
+    }},
+    { id: "lost", title: "Async write fails", steps: async (ep, c) => {
+      c(1, "Postgres goes down", "The handler cannot tell, because Save only queues the job.");
+      setToggle("pgDown", true); await sleep(ep, 500);
+      const code = await shorten(ep);
+      c(2, "201 returned, then the INSERT fails", "The worker can only log and count the error. There is nobody to return it to.");
+      await waitFor(ep, () => S.failed.includes(code)); await sleep(ep, 600);
+      c(3, "Open the link: still works", "Redis has the write-through copy, so the redirect succeeds even though the row does not exist.");
+      await openLink(ep, code); await sleep(ep, 500);
+      c(4, "Postgres back, one hour passes", "The cache entry expires. Now the truth shows.");
+      setToggle("pgDown", false); expireAll(); await sleep(ep, 700);
+      await openLink(ep, code);
+      c(5, "Done", "The link worked for up to one TTL, then 404. TTL caps how long the cache can hold a URL that was never saved.");
+    }},
+    { id: "full", title: "Queue fills up", steps: async (ep, c) => {
+      c(1, "Postgres slow, 14 requests at once", "4 workers each hold one job, 8 fit in the buffer. The rest must wait.");
+      setToggle("pgSlow", true); await sleep(ep, 500);
+      const all = [];
+      for (let i = 0; i < 14; i++) { all.push(shorten(ep)); await sleep(ep, 90); }
+      c(2, "Send blocks", "r.jobs <- job has no select on ctx.Done, so these HTTP requests hang until a slot frees.");
+      await Promise.all(all);
+      c(3, "Done", "Backpressure reaches the user as latency. A select with ctx.Done or a non-blocking send would fail fast instead.");
+    }},
+    { id: "shutdown", title: "Shutdown drain", steps: async (ep, c) => {
+      c(1, "Fill the queue", "Postgres is slow, so jobs pile up in the channel.");
+      setToggle("pgSlow", true); await sleep(ep, 400);
+      const all = [];
+      for (let i = 0; i < 10; i++) { all.push(shorten(ep)); await sleep(ep, 90); }
+      await Promise.all(all); await sleep(ep, 300);
+      c(2, "SIGTERM", "HTTP stops first so no Save can hit a closed channel. Then Stop closes the channel and waits, up to the shutdown timeout.");
+      await shutdown(ep);
+    }},
+    { id: "nf", title: "Not-found isn't cached", steps: async (ep, c) => {
+      c(1, "Open a code that doesn't exist", "Redis misses, Postgres returns ErrNotFound, and the 404 goes back without a SET.");
+      await openLink(ep, "doesnotexist"); await sleep(ep, 500);
+      c(2, "Open it again", "Same full trip to Postgres. A bot repeating this hits the database every time.");
+      await openLink(ep, "doesnotexist");
+      c(3, "Done", "Fix if asked: negative caching, a short-lived 'missing' marker in Redis.");
+    }},
+  ];
+
+  function renderScenarioButtons() {
+    $("#scen-list").innerHTML = SCENARIOS.map((s) => `<button data-id="${s.id}" aria-pressed="false">${s.title}</button>`).join("");
+    $("#scen-list").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => runScenario(b.dataset.id)));
+  }
+  async function runScenario(id) {
+    const sc = SCENARIOS.find((s) => s.id === id);
+    reset();
+    const ep = S.epoch; runningScenario = id;
+    $("#scen-list").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.id === id)));
+    const c = (n, title, text) => { if (ep === S.epoch) caption(`${sc.title} · step ${n}`, title, text); };
+    try { await sc.steps(ep, c); }
+    catch (e) { if (!(e instanceof Cancelled)) console.error(e); }
+    if (ep === S.epoch && id === "shutdown") caption(`${sc.title} · done`, S.lostQ.length || S.workers.some((w) => w.lost) ? "Timeout won, jobs lost" : "Drained in time", "Jobs still in the channel when ctx.Done() fires are gone when the process exits. Raise shutdown_timeout or drain faster to lose fewer.");
+  }
+  function freePlay() {
+    if (!runningScenario) return;
+    runningScenario = null;
+    $("#scen-list").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", "false"));
+  }
+
+  /* ---------- wire up ---------- */
+  $("#btn-shorten").addEventListener("click", () => shorten());
+  $("#btn-burst").addEventListener("click", async () => { const ep = S.epoch; try { for (let i = 0; i < 14; i++) { shorten(ep); await sleep(ep, 90); } } catch (e) {} });
+  $("#btn-open").addEventListener("click", () => openLink(S.epoch, $("#sel-code").value));
+  $("#btn-expire").addEventListener("click", expireAll);
+  $("#btn-shutdown").addEventListener("click", () => shutdown().catch(() => {}));
+  $("#btn-reset").addEventListener("click", () => { freePlay(); reset(); caption("Free play", "Pick a scenario or use the controls", "Start with “Happy path”. Every step also appears in the trace log with the file and line that runs it."); });
+  $("#btn-clear").addEventListener("click", () => { $("#log").innerHTML = ""; });
+  for (const k of ["redisDown", "pgDown", "pgSlow"]) $("#t-" + k).addEventListener("change", (e) => setToggle(k, e.target.checked));
+  document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => {
+    S.speed = Number(b.dataset.speed);
+    document.querySelectorAll(".seg button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  }));
+
+  renderScenarioButtons();
+  reset();
+})();
+</script>
