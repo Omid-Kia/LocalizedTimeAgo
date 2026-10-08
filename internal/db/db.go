@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/sirupsen/logrus"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/config"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	"onboarding.snapp.tech/onboarding/internal/config"
 )
 
 func buildDsn(cfg config.DatabaseConfig) string {

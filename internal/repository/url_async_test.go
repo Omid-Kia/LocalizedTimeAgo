@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/suite"
-	"onboarding.snapp.tech/onboarding/internal/config"
-	"onboarding.snapp.tech/onboarding/internal/model"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/config"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/model"
 )
 
 type asyncNextRepo struct {

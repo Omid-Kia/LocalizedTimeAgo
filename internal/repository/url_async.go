@@ -6,11 +6,11 @@ import (
 	"sync"
 
 	"github.com/sirupsen/logrus"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/config"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/model"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/telemetry"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
-	"onboarding.snapp.tech/onboarding/internal/config"
-	"onboarding.snapp.tech/onboarding/internal/model"
-	"onboarding.snapp.tech/onboarding/internal/telemetry"
 )
 
 type job struct {

@@ -12,7 +12,7 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/suite"
-	"onboarding.snapp.tech/onboarding/internal/config"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/config"
 )
 
 type CacheSuite struct {

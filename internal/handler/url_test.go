@@ -12,9 +12,9 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/suite"
-	"onboarding.snapp.tech/onboarding/internal/model"
-	"onboarding.snapp.tech/onboarding/internal/repository"
-	"onboarding.snapp.tech/onboarding/internal/service"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/model"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/repository"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/service"
 )
 
 type mockShortener struct {

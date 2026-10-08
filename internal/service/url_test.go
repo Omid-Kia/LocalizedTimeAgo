@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/suite"
-	"onboarding.snapp.tech/onboarding/internal/config"
-	"onboarding.snapp.tech/onboarding/internal/model"
-	"onboarding.snapp.tech/onboarding/internal/repository"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/config"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/model"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/repository"
 )
 
 const testAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"

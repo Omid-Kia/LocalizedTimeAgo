@@ -16,13 +16,13 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
-	"onboarding.snapp.tech/onboarding/internal/cache"
-	"onboarding.snapp.tech/onboarding/internal/db"
-	"onboarding.snapp.tech/onboarding/internal/handler"
-	"onboarding.snapp.tech/onboarding/internal/middleware"
-	"onboarding.snapp.tech/onboarding/internal/repository"
-	"onboarding.snapp.tech/onboarding/internal/service"
-	"onboarding.snapp.tech/onboarding/internal/telemetry"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/cache"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/db"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/handler"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/middleware"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/repository"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/service"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/telemetry"
 )
 
 var port int

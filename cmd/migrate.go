@@ -5,8 +5,8 @@ import (
 
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
-	"onboarding.snapp.tech/onboarding/internal/db"
-	"onboarding.snapp.tech/onboarding/internal/model"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/db"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/model"
 )
 
 var migrateCmd = &cobra.Command{

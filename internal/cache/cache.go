@@ -8,7 +8,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
-	"onboarding.snapp.tech/onboarding/internal/config"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/config"
 )
 
 func Open(ctx context.Context, cfg config.CacheConfig) (*redis.Client, error) {

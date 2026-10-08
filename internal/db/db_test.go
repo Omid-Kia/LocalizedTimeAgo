@@ -10,10 +10,10 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/joho/godotenv"
 	"github.com/stretchr/testify/suite"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/config"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
-	"onboarding.snapp.tech/onboarding/internal/config"
 )
 
 type DBSuite struct {

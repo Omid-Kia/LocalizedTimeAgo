@@ -1,4 +1,4 @@
-module onboarding.snapp.tech/onboarding
+module gitlab.snapp.ir/iOS/omid-onboarding-go
 
 go 1.25.0
 

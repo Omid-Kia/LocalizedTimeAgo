@@ -1,6 +1,6 @@
 package main
 
-import "onboarding.snapp.tech/onboarding/cmd"
+import "gitlab.snapp.ir/iOS/omid-onboarding-go/cmd"
 
 func main() {
 	cmd.Execute()

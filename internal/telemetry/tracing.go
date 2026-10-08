@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/config"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
@@ -11,10 +12,9 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
-	"onboarding.snapp.tech/onboarding/internal/config"
 )
 
-const instrumnetationName = "onboarding.snapp.tech/onboarding"
+const instrumnetationName = "gitlab.snapp.ir/iOS/omid-onboarding-go"
 
 func Tracer() trace.Tracer {
 	return otel.Tracer(instrumnetationName)

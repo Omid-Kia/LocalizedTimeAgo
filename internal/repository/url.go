@@ -5,7 +5,7 @@ import (
 	"errors"
 	"sync"
 
-	"onboarding.snapp.tech/onboarding/internal/model"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/model"
 )
 
 type URLRepository interface {

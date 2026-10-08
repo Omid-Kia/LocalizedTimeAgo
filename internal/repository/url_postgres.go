@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/model"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/telemetry"
 	"go.opentelemetry.io/otel/attribute"
 	"gorm.io/gorm"
-	"onboarding.snapp.tech/onboarding/internal/model"
-	"onboarding.snapp.tech/onboarding/internal/telemetry"
 )
 
 type URLPostgresRepo struct {

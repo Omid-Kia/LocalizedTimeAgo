@@ -6,10 +6,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/suite"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/config"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	"onboarding.snapp.tech/onboarding/internal/config"
 )
 
 type TracingSuite struct {
