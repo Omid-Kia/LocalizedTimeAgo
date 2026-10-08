@@ -27,8 +27,10 @@ import (
 
 var port int
 
+//go:embed web/repo-chain.html
 var demoPage string
 
+//go:embed web/index.html
 var homePage string
 
 var serveCmd = &cobra.Command{
