@@ -67,7 +67,7 @@ func validate(raw string) error {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return ErrInvalidURL
 	}
-	if u.Host == "" {
+	if !strings.Contains(u.Hostname(), ".") {
 		return ErrInvalidURL
 	}
 	return nil

@@ -204,6 +204,14 @@ func (s *URLServiceSuite) TestResolveRejectsMalformedCodeWithoutLookup() {
 	}
 }
 
+func (s *URLServiceSuite) TestShortenRejectsHostWithoutDot() {
+	svc := s.newService(&testRepo{inner: repository.NewURLMemoryRepo()}, strings.NewReader(testBytes))
+	for _, in := range []string{"https://adsdas", "https://localhost:8080"} {
+		_, err := svc.Shorten(context.Background(), in)
+		s.Require().ErrorIs(err, ErrInvalidURL, in)
+	}
+}
+
 func (s *URLServiceSuite) TestSystemClockReturnsCurrentTime() {
 	before := time.Now()
 	got := SystemClock().Now()
