@@ -1,3 +1,46 @@
+qualify:
+  stage: test
+  extends: .go_job
+  script:
+    - apk add --no-cache make
+    - make lint
+  except:
+    variables:
+      - $CI_COMMIT_MESSAGE =~ /\[do-not-test\]/
+  cache:
+    key: golangci-cache
+    paths:
+      - ${PROJECT_BIN_DIR}
+      - ${GOLANGCI_LINT_CACHE}
+      - ${GOMODCACHE}
+
+tidy:
+  stage: test
+  extends: .go_job
+  script:
+    - apk add --no-cache make git
+    - make tidy
+  except:
+    variables:
+      - $CI_COMMIT_MESSAGE =~ /\[do-not-test\]/
+  cache:
+    key: go-mod-cache
+    paths:
+      - ${GOMODCACHE}
+
+helm_lint:
+  stage: test
+  image:
+    name: ${HELM_DOCKER_IMAGE}
+    entrypoint: [""]
+  variables:
+    CHART_PATH: deployments
+  script:
+    - helm lint ${CHART_PATH}
+  except:
+    variables:
+      - $CI_COMMIT_MESSAGE =~ /\[do-not-test\]/
+
 test:
   extends: .go_job
   stage: test
@@ -18,16 +61,15 @@ test:
     CGO_ENABLED: "1"
   script:
     - apk add --no-cache gcc musl-dev make git
-    - make tidy
-    - make lint
     - make test
+  except:
+    variables:
+      - $CI_COMMIT_MESSAGE =~ /\[do-not-test\]/
   coverage: '/total:\s+\(statements\)\s+(\d+\.\d+)%/'
   cache:
     key: go-mod-cache
     paths:
-      - ${PROJECT_BIN_DIR}
       - ${GOMODCACHE}
-      - ${GOLANGCI_LINT_CACHE}
   artifacts:
     when: always
     paths:
