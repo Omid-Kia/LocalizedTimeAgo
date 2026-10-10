@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"strings"
 
 	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/config"
@@ -85,9 +86,13 @@ func generateCode(codeLength int, alphabet string, r io.Reader) (string, error) 
 	return string(b), nil
 }
 
+func (s *URLService) validLength(n int) bool {
+	return n == s.cfg.CodeLength || slices.Contains(s.cfg.LegacyCodeLengths, n)
+}
+
 func (s *URLService) Resolve(ctx context.Context, code string) (model.URLModel, error) {
 	code = strings.TrimSpace(code)
-	if code == "" {
+	if !s.validLength(len(code)) || strings.Trim(code, s.cfg.Alphabet) != "" {
 		return model.URLModel{}, repository.ErrNotFound
 	}
 	u, err := s.repo.GetByCode(ctx, code)

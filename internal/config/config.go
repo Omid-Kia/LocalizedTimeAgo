@@ -40,8 +40,9 @@ type VersionConfig struct {
 }
 
 type ServiceConfig struct {
-	Alphabet   string `mapstructure:"alphabet"`
-	CodeLength int    `mapstructure:"code_length"`
+	Alphabet          string `mapstructure:"alphabet"`
+	CodeLength        int    `mapstructure:"code_length"`
+	LegacyCodeLengths []int  `mapstructure:"legacy_code_lengths"`
 }
 
 type DatabaseConfig struct {
@@ -96,6 +97,7 @@ func Load() (*Config, error) {
 	v.SetDefault("version.patch", 0)
 
 	v.SetDefault("service.code_length", 9)
+	v.SetDefault("service.legacy_code_lengths", []int{6})
 	v.SetDefault("service.alphabet", "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
 
 	v.SetDefault("database.host", "localhost")
@@ -194,6 +196,11 @@ func (c *Config) validate() error {
 	}
 	if c.Service.CodeLength <= 0 {
 		errs = append(errs, fmt.Errorf("service.code_length must be positive, got %d", c.Service.CodeLength))
+	}
+	for _, l := range c.Service.LegacyCodeLengths {
+		if l <= 0 {
+			errs = append(errs, fmt.Errorf("service.legacy_code_lengths must be positive, got %d", l))
+		}
 	}
 
 	if c.Version.API <= 0 {

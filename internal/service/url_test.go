@@ -63,8 +63,9 @@ type URLServiceSuite struct {
 func (s *URLServiceSuite) SetupTest() {
 	s.frozen = time.Date(2026, 11, 14, 12, 0, 0, 0, time.Local)
 	s.cfg = config.ServiceConfig{
-		Alphabet:   testAlphabet,
-		CodeLength: 6,
+		Alphabet:          testAlphabet,
+		CodeLength:        6,
+		LegacyCodeLengths: []int{4},
 	}
 }
 
@@ -175,6 +176,32 @@ func (s *URLServiceSuite) TestResolveNotFoundCode() {
 	svc := s.newService(repo, strings.NewReader(testBytes))
 	_, err := svc.Resolve(context.Background(), "random")
 	s.Require().ErrorIs(err, repository.ErrNotFound)
+}
+
+func (s *URLServiceSuite) TestResolveAcceptsLegacyLength() {
+	repo := &testRepo{inner: repository.NewURLMemoryRepo()}
+	svc := s.newService(repo, strings.NewReader(testBytes))
+	old := model.URLModel{Code: "aB3x", LongURL: "https://snappfood.ir/old"}
+	s.Require().NoError(repo.inner.Save(context.Background(), old))
+
+	got, err := svc.Resolve(context.Background(), old.Code)
+	s.Require().NoError(err)
+	s.Require().Equal(old.LongURL, got.LongURL)
+}
+
+type mustNotLookup struct{ repository.URLRepository }
+
+func (mustNotLookup) GetByCode(context.Context, string) (model.URLModel, error) {
+	panic("GetByCode must not be called for malformed codes")
+}
+
+func (s *URLServiceSuite) TestResolveRejectsMalformedCodeWithoutLookup() {
+	svc := s.newService(mustNotLookup{}, strings.NewReader(testBytes))
+	cases := []string{"abc", "abcde", "abcdefg", "favicon.ico", "ab-cde", "../etc", "سلام"}
+	for _, c := range cases {
+		_, err := svc.Resolve(context.Background(), c)
+		s.Require().ErrorIs(err, repository.ErrNotFound, c)
+	}
 }
 
 func (s *URLServiceSuite) TestSystemClockReturnsCurrentTime() {

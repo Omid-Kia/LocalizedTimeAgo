@@ -86,6 +86,13 @@ func (s *ConfigSuite) TestValidateRejectsBadCodeLength() {
 	}
 }
 
+func (s *ConfigSuite) TestValidateRejectsBadLegacyCodeLength() {
+	for _, c := range []int{0, -1} {
+		s.cfg.Service.LegacyCodeLengths = []int{6, c}
+		s.Require().ErrorContains(s.cfg.validate(), "service.legacy_code_lengths")
+	}
+}
+
 func (s *ConfigSuite) TestValidateAcceptsCode() {
 	s.cfg.Service.CodeLength = 5
 	s.Require().NoError(s.cfg.validate())
@@ -231,6 +238,7 @@ func (s *ConfigSuite) TestLoadReadsConfigFile() {
 	s.Require().NoError(err)
 	s.Require().Equal(8080, c.Server.Port)
 	s.Require().Equal(9, c.Service.CodeLength)
+	s.Require().Equal([]int{6}, c.Service.LegacyCodeLengths)
 	s.Require().Equal(4, c.Async.Workers)
 	s.Require().Equal(true, c.Async.Enabled)
 	s.Require().Equal(true, c.CacheConfig.Enabled)
