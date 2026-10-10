@@ -22,10 +22,17 @@ type Config struct {
 }
 
 type ServerConfig struct {
-	Port            int      `mapstructure:"port"`
-	BaseURL         string   `mapstructure:"base_url"`
-	ShutdownTimeout int      `mapstructure:"shutdown_timeout"`
-	AllowedOrigins  []string `mapstructure:"allowed_origins"`
+	Port            int             `mapstructure:"port"`
+	BaseURL         string          `mapstructure:"base_url"`
+	ShutdownTimeout int             `mapstructure:"shutdown_timeout"`
+	AllowedOrigins  []string        `mapstructure:"allowed_origins"`
+	RateLimitConfig RateLimitConfig `mapstructure:"rate_limit"`
+}
+
+type RateLimitConfig struct {
+	CreatePerMinute   int `mapstructure:"create_per_minute"`
+	Burst             int `mapstructure:"burst"`
+	FallbackPerMinute int `mapstructure:"fallback_per_minute"`
 }
 
 type LogConfig struct {
@@ -88,6 +95,10 @@ func Load() (*Config, error) {
 	v.SetDefault("server.base_url", "http://localhost:8080")
 	v.SetDefault("server.shutdown_timeout", 10)
 	v.SetDefault("server.allowed_origins", []string{"http://localhost:5173"})
+
+	v.SetDefault("server.rate_limit.create_per_minute", 30)
+	v.SetDefault("server.rate_limit.burst", 10)
+	v.SetDefault("server.rate_limit.fallback_per_minute", 30)
 
 	v.SetDefault("log.level", "info")
 
@@ -190,7 +201,9 @@ func (c *Config) validate() error {
 	} else if u.Scheme != "http" && u.Scheme != "https" {
 		errs = append(errs, fmt.Errorf("server.base_url scheme must be http or https, got %q", u.Scheme))
 	}
-
+	if c.Server.RateLimitConfig.CreatePerMinute <= 0 || c.Server.RateLimitConfig.Burst <= 0 || c.Server.RateLimitConfig.FallbackPerMinute <= 0 {
+		errs = append(errs, fmt.Errorf("server.rate_limit values must be positive, got %+v", c.Server.RateLimitConfig))
+	}
 	if c.Service.Alphabet == "" {
 		errs = append(errs, errors.New("service.alphabet must not be empty"))
 	}

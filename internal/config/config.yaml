@@ -2,6 +2,10 @@ server:
   base_url: "http://localhost:8080"
   port: 8080
   shutdown_timeout: 10
+  rate_limit:
+    create_per_minute: 30
+    burst: 10
+    fallback_per_minute: 30
 
 log:
   level: "info"

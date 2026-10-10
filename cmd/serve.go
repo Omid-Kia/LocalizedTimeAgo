@@ -75,6 +75,11 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		asyncRepo.Start()
 		repo = asyncRepo
 	}
+	limiterStore := echomw.RateLimiterStore(middleware.NewMemoryLimiter(
+		cfg.Server.RateLimitConfig.FallbackPerMinute,
+		cfg.Server.RateLimitConfig.Burst,
+	))
+
 	if cfg.CacheConfig.Enabled {
 		ch, err := cache.Open(ctx, cfg.CacheConfig)
 		if err != nil {
@@ -82,6 +87,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		} else {
 			defer cache.Close(ch)
 			repo = repository.NewRedisURLRepo(repo, ch, cfg.CacheConfig, metrics)
+			limiterStore = middleware.NewHybridLimiter(ch, int64(cfg.Server.RateLimitConfig.CreatePerMinute), time.Minute, limiterStore)
 		}
 
 	}
@@ -89,7 +95,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	svc := service.NewURLService(repo, cfg.Service, service.SystemClock(), rand.Reader)
 	urlHandler := handler.NewURLHandler(svc, cfg.Server.BaseURL)
 
-	server := newServer(urlHandler, metrics, reg)
+	server := newServer(urlHandler, metrics, reg, limiterStore)
 
 	serverError := make(chan error, 1)
 
@@ -131,9 +137,9 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-func newServer(h *handler.URLHandler, m *telemetry.Metrics, g prometheus.Gatherer) *echo.Echo {
+func newServer(h *handler.URLHandler, m *telemetry.Metrics, g prometheus.Gatherer, limiter echomw.RateLimiterStore) *echo.Echo {
 	e := echo.New()
-
+	e.IPExtractor = echo.ExtractIPFromXFFHeader()
 	e.Use(echomw.RequestID())
 	e.Use(echootel.NewMiddlewareWithConfig(echootel.Config{
 		ServerName: cfg.Telemetry.ServiceName,
@@ -164,7 +170,7 @@ func newServer(h *handler.URLHandler, m *telemetry.Metrics, g prometheus.Gathere
 	api := e.Group("/api")
 	version := api.Group(fmt.Sprintf("/v%d", cfg.Version.API))
 	urls := version.Group("/urls")
-	urls.POST("", h.Create)
+	urls.POST("", h.Create, middleware.RateLimit(limiter))
 	e.GET("/:code", h.Redirect)
 	return e
 }

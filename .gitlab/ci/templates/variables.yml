@@ -12,10 +12,8 @@ variables:
 
   REGISTRY_ADDRESS: "image-registry.apps.private.okd4.teh-1.snappcloud.io"
   REGISTRY_NAMESPACE: omid-shahrakhaei-onboarding
-
   GO_PROXY: "https://repo.snapp.tech/repository/goproxy,https://repo.snapp.tech/repository/goproxy-gitlab,direct"
   GO_SUMDB: "sum.golang.org https://repo.snapp.tech/repository/gosumdb"
-
   CHART_PATH: deployments
   HELM_RELEASE_NAME: url-shortener
 .go_job:

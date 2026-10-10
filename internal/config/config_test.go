@@ -19,7 +19,10 @@ func TestConfigSuite(t *testing.T) {
 
 func (s *ConfigSuite) SetupTest() {
 	s.cfg = Config{
-		Server:  ServerConfig{Port: 8080, BaseURL: "http://localhost:8080", ShutdownTimeout: 10},
+		Server: ServerConfig{
+			Port: 8080, BaseURL: "http://localhost:8080", ShutdownTimeout: 10,
+			RateLimitConfig: RateLimitConfig{CreatePerMinute: 30, Burst: 10, FallbackPerMinute: 30},
+		},
 		Version: VersionConfig{API: 1},
 		Service: ServiceConfig{Alphabet: testAlphabet, CodeLength: 6},
 		Database: DatabaseConfig{
@@ -64,6 +67,18 @@ func (s *ConfigSuite) TestValidateRejectsPort() {
 func (s *ConfigSuite) TestValidatePassesPort() {
 	s.cfg.Server.Port = 8080
 	s.Require().NoError(s.cfg.validate())
+}
+
+func (s *ConfigSuite) TestValidateRejectsBadRateLimit() {
+	for _, mutate := range []func(*RateLimitConfig){
+		func(r *RateLimitConfig) { r.CreatePerMinute = 0 },
+		func(r *RateLimitConfig) { r.Burst = -1 },
+		func(r *RateLimitConfig) { r.FallbackPerMinute = 0 },
+	} {
+		s.SetupTest()
+		mutate(&s.cfg.Server.RateLimitConfig)
+		s.Require().ErrorContains(s.cfg.validate(), "server.rate_limit")
+	}
 }
 
 // ------------ Service ------------------
