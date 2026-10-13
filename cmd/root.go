@@ -10,7 +10,7 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/config"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/config"
 )
 
 var cfg *config.Config

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/sirupsen/logrus"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/config"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/config"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )

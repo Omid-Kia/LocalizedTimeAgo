@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/model"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/telemetry"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/model"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/telemetry"
 	"go.opentelemetry.io/otel/attribute"
 	"gorm.io/gorm"
 )

@@ -10,7 +10,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/suite"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/model"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/model"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"

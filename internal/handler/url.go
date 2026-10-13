@@ -7,9 +7,9 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/sirupsen/logrus"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/model"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/repository"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/service"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/model"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/repository"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/service"
 )
 
 type URLShortener interface {

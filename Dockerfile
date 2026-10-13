@@ -8,7 +8,7 @@ LABEL org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.revision="${GIT_SHA}" \
       org.opencontainers.image.version="${GIT_TAG}" \
       org.opencontainers.image.title="url-shortener" \
-      org.opencontainers.image.source="https://gitlab.snapp.ir/iOS/omid-onboarding-go"
+      org.opencontainers.image.source="https://gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go"
 
 ENV TZ="Asia/Tehran"
 

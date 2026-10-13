@@ -9,8 +9,8 @@ import (
 
 	"github.com/go-redis/redismock/v9"
 	"github.com/stretchr/testify/suite"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/config"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/model"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/config"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/model"
 )
 
 const testTTL = 3600

@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/config"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/model"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/repository"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/config"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/model"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/repository"
 )
 
 type URLService struct {

@@ -1,4 +1,4 @@
-module gitlab.snapp.ir/iOS/omid-onboarding-go
+module gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go
 
 go 1.25.0
 

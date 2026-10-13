@@ -6,9 +6,9 @@ import (
 	"sync"
 
 	"github.com/sirupsen/logrus"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/config"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/model"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/telemetry"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/config"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/model"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/telemetry"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )

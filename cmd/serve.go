@@ -16,14 +16,14 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/cache"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/db"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/guide"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/handler"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/middleware"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/repository"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/service"
-	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/telemetry"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/cache"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/db"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/guide"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/handler"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/middleware"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/repository"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/service"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/telemetry"
 )
 
 var port int
