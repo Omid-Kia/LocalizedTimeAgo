@@ -1,0 +1,983 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style>
+<title>Kubernetes Object Schema</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700;900&family=Red+Hat+Text:wght@400;500;600&family=Red+Hat+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: one large schema with a reading panel beside it, then a card per concept underneath. Pod colour = the controller that owns it. */
+:root{
+  --bg:#f1f4f6; --surface:#ffffff; --sunk:#e6ebef; --ink:#17212c; --muted:#5a6774; --line:#c9d2da;
+  --accent:#d6402b;           /* traffic: ingress, proxy, service */
+  --c-rs:#2f67d8; --c-ds:#0f8a83; --c-ss:#7a4bd0; --c-rc:#8a6d2f; --c-job:#c27a0e; --c-sto:#4b6b86;
+  --tint:.12;
+  --display:"Red Hat Display","Helvetica Neue",Arial,sans-serif;
+  --body:"Red Hat Text",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"Red Hat Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f141a; --surface:#161d25; --sunk:#0b0f14; --ink:#e4e9ee; --muted:#97a3af; --line:#2b3540;
+  --accent:#ff7a63; --c-rs:#6f9bff; --c-ds:#3cc3b9; --c-ss:#b293ff; --c-rc:#d2b46e; --c-job:#f0ad45; --c-sto:#8fb0cc; --tint:.18; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f141a; --surface:#161d25; --sunk:#0b0f14; --ink:#e4e9ee; --muted:#97a3af; --line:#2b3540;
+  --accent:#ff7a63; --c-rs:#6f9bff; --c-ds:#3cc3b9; --c-ss:#b293ff; --c-rc:#d2b46e; --c-job:#f0ad45; --c-sto:#8fb0cc; --tint:.18; color-scheme:dark}
+
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.55;padding-inline:16px;padding-block:0 64px}
+.wrap{max-width:1500px;margin:0 auto}
+h1,h2,h3{font-family:var(--display);margin:0;text-wrap:balance}
+h1{font-size:clamp(30px,4.6vw,48px);font-weight:900;letter-spacing:-.02em;line-height:1.02}
+h2{font-size:clamp(21px,2.6vw,28px);font-weight:700}
+h3{font-size:18px;font-weight:700}
+p{margin:0}
+code{font-family:var(--mono);font-size:.88em}
+.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+header{padding-block:34px 18px;display:grid;gap:12px;max-width:80ch}
+header p{color:var(--muted);font-size:16.5px}
+
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:16px;align-items:start}
+@media (max-width:1180px){.layout{grid-template-columns:1fr}}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.diagram{overflow-x:auto;padding:8px}
+.diagram svg{display:block;width:100%;min-width:900px;height:auto}
+.legend{display:flex;flex-wrap:wrap;gap:14px;padding:10px 16px 14px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted);align-items:center}
+.legend .it{display:inline-flex;align-items:center;gap:6px}
+.legend svg{width:34px;height:10px}
+.sw{width:12px;height:12px;border-radius:3px;display:inline-block}
+
+svg text{font-family:var(--body);fill:var(--ink)}
+svg .frame{fill:none;stroke:var(--line);stroke-width:1.5;stroke-dasharray:6 5}
+svg .frame-l{font-family:var(--mono);font-size:12px;fill:var(--muted);letter-spacing:.06em}
+svg .box rect.b{fill:var(--surface);stroke:var(--line);stroke-width:1.5}
+svg .box .t{font-family:var(--display);font-weight:700;font-size:15px}
+svg .box .s{font-family:var(--mono);font-size:10.5px;fill:var(--muted)}
+svg .hit{cursor:pointer}
+svg .hit:focus{outline:none}
+svg .hit:focus rect.b,svg .hit:hover rect.b{stroke:var(--ink)}
+svg .sel rect.b{stroke:var(--ink);stroke-width:2.6}
+svg .node rect.b{fill:var(--sunk)}
+svg .cp rect.b{fill:var(--sunk)}
+svg .ctr rect.b{fill:var(--surface);stroke:var(--muted);stroke-width:1;stroke-dasharray:3 2}
+svg .ctr .s{font-family:var(--mono);font-size:9.5px}
+svg rect.b.ext{stroke-dasharray:6 4}
+svg .chipr{fill:var(--surface);stroke:var(--line)}
+svg .chipt{font-family:var(--mono);font-size:11px;fill:var(--muted)}
+svg .pod rect.b{stroke-width:2}
+svg .pod .t{font-family:var(--mono);font-size:11px;font-weight:600}
+svg .pod .s{font-size:10px}
+svg .e{fill:none;stroke-width:1.8}
+svg .el{font-family:var(--mono);font-size:10.5px;fill:var(--muted)}
+svg .elbg{fill:var(--surface)}
+svg .dim{opacity:.18;transition:opacity .2s}
+svg [data-id],svg .e,svg .lab{transition:opacity .2s}
+
+.detail{padding:18px;display:grid;gap:12px;position:sticky;top:12px;min-width:0}
+@media (max-width:1180px){.detail{position:static}}
+.meta{display:flex;gap:6px;flex-wrap:wrap}
+.pill{font-family:var(--mono);font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:var(--bg);white-space:nowrap}
+.detail .what{font-size:15px}
+.analogy{border-left:3px solid var(--line);padding:4px 0 4px 12px;color:var(--muted);font-size:14px}
+.detail ul{margin:0;padding-left:18px;display:grid;gap:5px;font-size:14px}
+.sub{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:4px}
+.rels{display:flex;flex-wrap:wrap;gap:6px}
+.rel{font:500 12.5px var(--body);border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:7px;padding:4px 8px;cursor:pointer}
+.rel:hover,.rel:focus-visible{border-color:var(--ink);outline:none}
+pre{margin:0;background:var(--sunk);border:1px solid var(--line);border-radius:8px;padding:12px;font-family:var(--mono);font-size:12px;line-height:1.5;overflow-x:auto}
+pre .k{color:var(--c-rs)}
+pre .c{color:var(--muted)}
+.hint{font-size:13px;color:var(--muted)}
+
+section{padding-block:40px 0}
+.sec-head{display:grid;gap:6px;margin-bottom:16px;max-width:80ch}
+.sec-head p{color:var(--muted)}
+.groups{display:grid;gap:26px}
+.group h3{font-size:15px;font-family:var(--mono);font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px}
+.card{all:unset;box-sizing:border-box;cursor:pointer;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:8px;align-content:start;border-top:4px solid var(--cc,var(--line))}
+.card:hover,.card:focus-visible{border-color:var(--ink);border-top-color:var(--cc,var(--ink))}
+.card .nm{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.card .nm b{font-family:var(--display);font-size:18px}
+.card .nm span{font-family:var(--mono);font-size:11px;color:var(--muted)}
+.card p{font-size:14px}
+.card ul{margin:0;padding-left:18px;font-size:13.5px;color:var(--muted);display:grid;gap:3px}
+
+.chain{display:grid;gap:12px}
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:14px 16px;font-size:14px}
+.flow .lbl{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);width:100%}
+.flow .n{font-family:var(--mono);font-size:12.5px;font-weight:600;padding:5px 9px;border-radius:7px;background:var(--bg);border:1px solid var(--line)}
+.flow .a{color:var(--muted);font-size:13px}
+
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:720px;font-size:14px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+thead th{font-family:var(--mono);font-size:12px;color:var(--muted);background:var(--sunk);font-weight:600}
+tbody th{font-family:var(--mono);font-size:13px;white-space:nowrap}
+
+/* code to cluster */
+.btn{font:600 13px/1 var(--body);border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:8px 11px;border-radius:7px;cursor:pointer}
+.btn:hover{border-color:var(--ink)}
+.btn:focus-visible{outline:2px solid var(--c-rs);outline-offset:2px}
+.btn.primary{background:var(--c-rs);border-color:var(--c-rs);color:var(--surface)}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+#ship .arts{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-bottom:12px}
+@media (max-width:900px){#ship .arts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#ship .art{border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--surface);display:grid;gap:4px;align-content:start;transition:border-color .2s,background .2s,opacity .2s}
+#ship .art b{font-family:var(--display);font-size:14px}
+#ship .art span{font-size:12px;color:var(--muted);line-height:1.35}
+#ship .art .ix{font-family:var(--mono);font-size:10.5px}
+#ship .art.done{opacity:.6}
+#ship .art.now{border-color:var(--c-rs);background:color-mix(in srgb,var(--c-rs) calc(var(--tint)*100%),var(--surface));opacity:1}
+#ship .art.later{opacity:.4}
+#ship .layers{display:grid;gap:2px;margin-top:2px}
+#ship .layers i{display:block;height:5px;border-radius:2px;background:var(--line)}
+#ship .art.now .layers i{background:var(--c-rs)}
+#ship .ship-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px;align-items:start}
+@media (max-width:960px){#ship .ship-grid{grid-template-columns:1fr}}
+#ship .lanes-wrap{padding:12px;overflow-x:auto}
+#ship .lanes{display:grid;grid-template-columns:repeat(5,minmax(104px,1fr));min-width:560px}
+#ship .lh{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);padding:4px 6px 8px;border-bottom:1px solid var(--line)}
+#ship .lc{padding:4px;min-height:52px;border-right:1px dashed var(--line);display:flex;align-items:center}
+#ship .lc:nth-child(5n){border-right:0}
+#ship .stepbtn{all:unset;box-sizing:border-box;cursor:pointer;width:100%;border:1.5px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--bg);display:grid;gap:1px}
+#ship .stepbtn b{font-size:13px;font-family:var(--display);line-height:1.2}
+#ship .stepbtn small{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+#ship .stepbtn:hover,#ship .stepbtn:focus-visible{border-color:var(--ink)}
+#ship .stepbtn.on{border-color:var(--c-rs);background:color-mix(in srgb,var(--c-rs) calc(var(--tint)*100%),var(--surface))}
+#ship .stepbtn.past{border-color:color-mix(in srgb,var(--c-rs) 35%,var(--line))}
+#ship .shipdetail{padding:18px;display:grid;gap:12px;position:sticky;top:12px;min-width:0}
+@media (max-width:960px){#ship .shipdetail{position:static}}
+#ship .shipdetail pre{white-space:pre}
+#ship .nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#ship .nav .count{font-family:var(--mono);font-size:12px;color:var(--muted);margin-left:auto}
+#ship .tip{border-left:3px solid var(--c-rs);padding:6px 10px;background:color-mix(in srgb,var(--c-rs) calc(var(--tint)*100%),var(--surface));border-radius:0 6px 6px 0;font-size:13.5px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+<header>
+  <div class="eyebrow">Kubernetes, in general</div>
+  <h1>Kubernetes Object Schema</h1>
+  <p>Cluster, Node, Pod, Container, Image, Registry, ReplicationController, ReplicaSet, Deployment, StatefulSet, DaemonSet, CronJob, HPA, Ingress, HTTPProxy, PVC and PV on one map. Click anything in the schema or in the cards below to read what it is and see what it connects to. Then follow your code from <code>go build</code> to a user's request.</p>
+</header>
+
+<div class="layout">
+  <div class="panel">
+    <div class="diagram"><svg id="schema" viewBox="0 0 1200 860" role="img" aria-label="Schema of Kubernetes objects and their relations"></svg></div>
+    <div class="legend" id="legend"></div>
+  </div>
+  <aside class="panel detail" id="detail" aria-live="polite"></aside>
+</div>
+
+<section id="ship">
+  <div class="sec-head">
+    <h2>From code to a running service</h2>
+    <p>Twelve steps across five places: your machine, the CI runner, the image registry, the cluster and the user. The strip on top shows what your code has turned into at each step. Click a step, or use Next. The example is a Go web API called shop-api.</p>
+  </div>
+  <div class="arts" id="arts" aria-label="What your code becomes"></div>
+  <div class="ship-grid">
+    <div class="panel lanes-wrap"><div class="lanes" id="lanes"></div></div>
+    <aside class="panel shipdetail" id="shipDetail" aria-live="polite"></aside>
+  </div>
+  <template id="shipCode">
+<pre data-step="1">git checkout -b feature/order-history
+git commit -am "feat: list past orders"
+git push origin feature/order-history     # CI pipeline starts</pre>
+<pre data-step="2">CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+  go build -ldflags "-s -w -X main.version=v2" \
+  -o bin/shop-api ./cmd/shop-api
+
+file bin/shop-api
+# ELF 64-bit LSB executable, x86-64, statically linked</pre>
+<pre data-step="3">go test ./...
+golangci-lint run</pre>
+<pre data-step="4"># Dockerfile (multi-stage: compile inside, ship only the binary)
+FROM golang:1.23 AS build
+WORKDIR /src
+COPY . .
+RUN CGO_ENABLED=0 go build -o /out/shop-api ./cmd/shop-api
+
+FROM gcr.io/distroless/static:nonroot
+COPY --from=build /out/shop-api /shop-api
+USER nonroot
+EXPOSE 8080
+ENTRYPOINT ["/shop-api"]
+
+docker build -t registry.example.com/shop/api:v2 .</pre>
+<pre data-step="5">docker push registry.example.com/shop/api:v2
+# v2: digest: sha256:9f2c…e41a size: 1572
+# layers the registry already has: "Layer already exists"</pre>
+<pre data-step="6">trivy image registry.example.com/shop/api:v2
+# Total: 0 (CRITICAL: 0, HIGH: 0)</pre>
+<pre data-step="7">helm upgrade --install shop ./chart \
+  -f values-prod.yaml \
+  --set image.tag=v2
+
+# or plain manifests:  kubectl apply -f k8s/
+# or GitOps: commit the new tag; Argo CD / Flux applies it</pre>
+<pre data-step="8">kubectl rollout status deployment/shop-api
+kubectl get rs -l app=shop-api
+# shop-api-5c8b4f   3   3   1    # new, growing
+# shop-api-7d9f6c   2   2   2    # old, shrinking</pre>
+<pre data-step="9">kubectl get pods -o wide
+# NAME                      STATUS              NODE
+# shop-api-5c8b4f-x2k4p     Pending             &lt;none&gt;
+# shop-api-5c8b4f-x2k4p     ContainerCreating   worker-2</pre>
+<pre data-step="10">kubectl describe pod shop-api-5c8b4f-x2k4p
+# Events:
+#   Scheduled  Successfully assigned default/shop-api-… to worker-2
+#   Pulling    Pulling image "registry.example.com/shop/api:v2"
+#   Pulled     Successfully pulled image in 1.2s
+#   Created    Created container api
+#   Started    Started container api</pre>
+<pre data-step="11">kubectl get endpointslices -l kubernetes.io/service-name=shop-api
+# old pod shutdown: removed from endpoints → preStop hook
+#                   → SIGTERM → exits, or SIGKILL after the grace period</pre>
+<pre data-step="12">curl https://shop.example.com/api/orders
+# DNS → cloud load balancer → ingress controller (Ingress / HTTPProxy)
+#     → Service shop-api:80 → kube-proxy → 10.244.2.17:8080 → your handler</pre>
+  </template>
+</section>
+
+<section>
+  <div class="sec-head">
+    <h2>Every object, in plain words</h2>
+    <p>Grouped by job. The colored top edge matches the pod colors in the schema.</p>
+  </div>
+  <div class="groups" id="groups"></div>
+</section>
+
+<section>
+  <div class="sec-head">
+    <h2>Two journeys through the schema</h2>
+    <p>Most of Kubernetes is one of these two paths: a change you make travels down to pods, or a user's request travels in to a pod.</p>
+  </div>
+  <div class="chain">
+    <div class="panel flow"><span class="lbl">You deploy a new version</span>
+      <span class="n">kubectl apply</span><span class="a">→</span><span class="n">API server stores it</span><span class="a">→</span><span class="n">Deployment</span><span class="a">creates new →</span><span class="n">ReplicaSet</span><span class="a">creates →</span><span class="n">Pods (Pending)</span><span class="a">scheduler picks →</span><span class="n">Node</span><span class="a">kubelet starts →</span><span class="n">Pods Ready</span><span class="a">→ old ReplicaSet scaled to 0</span></div>
+    <div class="panel flow"><span class="lbl">A user calls your app</span>
+      <span class="n">https://shop.example.com/api</span><span class="a">→</span><span class="n">Ingress / HTTPProxy</span><span class="a">host + path rule →</span><span class="n">Service</span><span class="a">picks a ready pod →</span><span class="n">Pod on some Node</span><span class="a">reads/writes →</span><span class="n">PVC → PV</span></div>
+    <div class="panel flow"><span class="lbl">Load goes up</span>
+      <span class="n">metrics-server</span><span class="a">CPU 140% of target →</span><span class="n">HPA</span><span class="a">sets replicas 3 → 6 →</span><span class="n">Deployment</span><span class="a">→</span><span class="n">ReplicaSet</span><span class="a">→</span><span class="n">3 new Pods</span><span class="a">→ Service adds them when Ready</span></div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head">
+    <h2>Pod controllers side by side</h2>
+    <p>All five keep pods running from a template. They differ in identity, ordering, storage and updates.</p>
+  </div>
+  <div class="panel tbl">
+    <table>
+      <thead><tr><th></th><th>ReplicationController</th><th>ReplicaSet</th><th>Deployment</th><th>StatefulSet</th><th>DaemonSet</th></tr></thead>
+      <tbody>
+        <tr><th>How many pods</th><td>N</td><td>N</td><td>N (through ReplicaSets)</td><td>N</td><td>One per node</td></tr>
+        <tr><th>Pod names</th><td>random suffix</td><td>random suffix</td><td>hash + random suffix</td><td>name-0, name-1 … fixed</td><td>random suffix</td></tr>
+        <tr><th>Rolling update</th><td>No</td><td>No (only new pods get the new template)</td><td>Yes, with rollback</td><td>Yes, highest ordinal first</td><td>Yes, node by node</td></tr>
+        <tr><th>Own disk per pod</th><td>No</td><td>No</td><td>No</td><td>Yes (PVC per pod)</td><td>No</td></tr>
+        <tr><th>Start order</th><td>Parallel</td><td>Parallel</td><td>Parallel, within surge limits</td><td>One by one, in order</td><td>As nodes appear</td></tr>
+        <tr><th>Typical use</th><td>Legacy only</td><td>Created for you by a Deployment</td><td>Web apps, APIs, workers</td><td>Databases, Kafka, ZooKeeper</td><td>Log and metrics agents, network plugins</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+</div>
+
+<script>
+(function(){
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const NS='http://www.w3.org/2000/svg';
+const mk=(t,a,p)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e;};
+const tx=(p,x,y,s,c,anc)=>{const t=mk('text',{x,y,class:c||'','text-anchor':anc||'middle'},p);t.textContent=s;return t;};
+
+/* ---------- content ---------- */
+const D={
+ cluster:{name:'Cluster',group:'Infrastructure',api:'(the whole system)',scope:'—',color:'var(--ink)',
+  one:'All the machines Kubernetes manages as one computer: a control plane that decides, and worker nodes that run your pods.',
+  what:'A cluster is a set of machines managed together. The control plane (API server, etcd, scheduler, controller manager) stores what you asked for and keeps fixing reality to match. Worker nodes run the pods. You never pick a machine yourself; you describe the result you want and the cluster works out where and how.',
+  like:'A city: city hall (control plane) keeps the plans and gives orders, buildings (nodes) are where the work actually happens.',
+  facts:['API server: the only entry point; kubectl talks to it','etcd: the database holding every object','Scheduler: chooses a node for each new pod','Controller manager: runs the loops behind Deployments, ReplicaSets, Jobs and the rest','Namespaces split one cluster into named areas (dev, prod, team-a)'],
+  yaml:`# You don't write a Cluster object.
+# You connect to one:
+kubectl config current-context
+kubectl cluster-info
+kubectl get nodes`},
+ node:{name:'Node',group:'Infrastructure',api:'v1',scope:'cluster-scoped',color:'var(--muted)',
+  one:'One machine (VM or physical server) in the cluster that runs pods.',
+  what:'A node is a single worker machine. It runs the kubelet (starts pods and reports their health), kube-proxy (makes Service IPs work) and a container runtime such as containerd. Each node announces how much CPU and memory it has; the scheduler fills nodes with pods based on the resources pods request.',
+  like:'A building in the city. It has a fixed number of rooms (CPU, memory) and a caretaker (kubelet) who moves tenants in and reports problems.',
+  facts:['If a node dies, its pods are recreated on other nodes by their controllers','Labels and taints control which pods may land on it','kubectl drain empties a node before maintenance','A node with no pods is just idle capacity'],
+  yaml:`apiVersion: v1
+kind: Node
+metadata:
+  name: worker-2
+  labels:
+    topology.kubernetes.io/zone: zone-a
+spec:
+  taints: []
+status:
+  allocatable:
+    cpu: "8"
+    memory: 32Gi
+    pods: "110"`},
+ pod:{name:'Pod',group:'Workloads',api:'v1',scope:'namespaced',color:'var(--ink)',
+  one:'The smallest thing Kubernetes runs: one or more containers that share an IP address and storage.',
+  what:'A pod wraps one or more containers that always run together on the same node. They share one network address (they reach each other on localhost) and can share volumes. Pods are disposable: when one dies it is not repaired, a controller creates a new one with a new name and IP. That is why you almost never create pods directly.',
+  like:'A shipping container on a building\'s floor. If it is damaged you replace it with a new one; you don\'t fix it in place.',
+  facts:['Phases: Pending → Running → Succeeded / Failed (and Unknown if its node stops reporting)','Readiness probe decides if it gets traffic; liveness probe restarts a stuck container','Resource requests decide which node it fits on','Gets a new IP every time it is recreated'],
+  yaml:`apiVersion: v1
+kind: Pod
+metadata:
+  name: web
+  labels:
+    app: web
+spec:
+  containers:
+    - name: web
+      image: nginx:1.27
+      ports:
+        - containerPort: 80
+      resources:
+        requests: { cpu: 100m, memory: 128Mi }`},
+ rc:{name:'ReplicationController',short:'RC',group:'Workloads',api:'v1',scope:'namespaced',color:'var(--c-rc)',
+  one:'The original “always keep N copies of this pod” controller. Legacy: replaced by ReplicaSet and Deployment.',
+  what:'A ReplicationController watches pods with matching labels and creates or deletes pods until there are exactly N. Its selector only supports exact matches (app=web). It has no built-in way to update pods to a new version; that used to be done by a client-side command that has since been removed.',
+  like:'An old thermostat: keeps the count where you set it, but has no programs or schedules.',
+  facts:['Selector: equality only (app=web)','No rollout or rollback','Still works, but don\'t use it for new apps','Its replacement is a Deployment (which manages ReplicaSets)'],
+  yaml:`apiVersion: v1
+kind: ReplicationController
+metadata:
+  name: legacy
+spec:
+  replicas: 1
+  selector:
+    app: legacy
+  template:
+    metadata:
+      labels: { app: legacy }
+    spec:
+      containers:
+        - name: app
+          image: legacy-app:1.0`},
+ rs:{name:'ReplicaSet',short:'RS',group:'Workloads',api:'apps/v1',scope:'namespaced',color:'var(--c-rs)',
+  one:'Keeps exactly N identical pods running. Usually created and managed for you by a Deployment.',
+  what:'A ReplicaSet counts the pods that match its label selector and creates or deletes pods until the count equals replicas. It improves on the ReplicationController with richer selectors (In, NotIn, Exists). It only counts: if you change its pod template, running pods are not touched; only pods created later use the new template.',
+  like:'A head-counter at a door: keeps the room at exactly N people, doesn\'t care who they are.',
+  facts:['Each Deployment version gets its own ReplicaSet (name ends in a template hash)','Old ReplicaSets are kept at 0 replicas so you can roll back','Deleting a pod → it creates a new one within seconds','You rarely create one yourself'],
+  yaml:`apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: web-7d9f6c
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app: web }
+  template:
+    metadata:
+      labels: { app: web }
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27`},
+ deploy:{name:'Deployment',group:'Workloads',api:'apps/v1',scope:'namespaced',color:'var(--c-rs)',
+  one:'Runs a stateless app and updates it safely. Manages ReplicaSets so new versions roll out gradually and can be rolled back.',
+  what:'A Deployment declares your pod template and how many replicas you want. When you change the template (new image, new env var), it creates a new ReplicaSet and moves pods over step by step: start a new pod, wait until it is ready, remove an old one. If something goes wrong you roll back to the previous ReplicaSet.',
+  like:'A shift manager replacing a team: brings in a new worker, checks they\'re ready, then sends an old worker home, one at a time, so the shop never closes.',
+  facts:['Strategies: RollingUpdate (default) or Recreate','maxSurge: how many extra pods during an update; maxUnavailable: how many may be missing','kubectl rollout status / undo / history','The default choice for web apps, APIs and workers'],
+  yaml:`apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels: { app: web }
+  template:
+    metadata:
+      labels: { app: web }
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27`},
+ ss:{name:'StatefulSet',short:'SS / STS',group:'Workloads',api:'apps/v1',scope:'namespaced',color:'var(--c-ss)',
+  one:'Runs pods that need a fixed identity and their own disk, like databases. Pods are named db-0, db-1, … and keep their storage.',
+  what:'A StatefulSet gives each pod a stable name (db-0, db-1), a stable DNS name through a headless Service (db-0.db), and its own PersistentVolumeClaim created from a template. Pods start one at a time in order and stop in reverse order. If db-1 dies, a new db-1 is created and reattached to the same disk.',
+  like:'Numbered seats with lockers: seat 1 always gets locker 1, even when the person in it changes.',
+  facts:['volumeClaimTemplates → one PVC per pod (data-db-0, data-db-1)','PVCs are kept when you scale down, so data survives','Needs a headless Service (clusterIP: None) for stable DNS','Use for databases, Kafka, ZooKeeper, Elasticsearch'],
+  yaml:`apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+spec:
+  serviceName: db
+  replicas: 2
+  selector:
+    matchLabels: { app: db }
+  template:
+    metadata:
+      labels: { app: db }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 10Gi }`},
+ ds:{name:'DaemonSet',group:'Workloads',api:'apps/v1',scope:'namespaced',color:'var(--c-ds)',
+  one:'Runs one copy of a pod on every node (or on every node you select). New node → it gets the pod automatically.',
+  what:'A DaemonSet has no replica count. It makes sure each eligible node runs exactly one copy of its pod. When a node joins the cluster the pod is added there; when a node leaves, its pod goes with it. Used for things every machine needs.',
+  like:'A security guard per building: every new building automatically gets one.',
+  facts:['Pod count = number of matching nodes','Use nodeSelector or affinity to target some nodes only','Often tolerates taints so it runs even on special nodes','Log shippers, monitoring agents, network and storage plugins'],
+  yaml:`apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: log-agent
+spec:
+  selector:
+    matchLabels: { app: log-agent }
+  template:
+    metadata:
+      labels: { app: log-agent }
+    spec:
+      containers:
+        - name: agent
+          image: fluent/fluent-bit:3.0`},
+ cron:{name:'CronJob',group:'Workloads',api:'batch/v1',scope:'namespaced',color:'var(--c-job)',
+  one:'Runs a task on a schedule (cron syntax). Each run creates a Job, and the Job runs pods until the task finishes.',
+  what:'A CronJob holds a schedule like "0 2 * * *" (every day at 02:00) and a Job template. At each scheduled time it creates a Job. The Job creates a pod, waits for it to finish successfully, and retries if it fails. Finished pods stay around (as Completed) until history limits clean them up.',
+  like:'An alarm clock that hires a temp worker each night to run a backup, then lets them go.',
+  facts:['Schedule uses the controller\'s time zone unless timeZone is set','concurrencyPolicy: Allow, Forbid or Replace overlapping runs','successfulJobsHistoryLimit / failedJobsHistoryLimit','Use for backups, reports, cleanup'],
+  yaml:`apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: backup
+              image: backup-tool:2.1`},
+ job:{name:'Job',group:'Workloads',api:'batch/v1',scope:'namespaced',color:'var(--c-job)',helper:true,
+  one:'Runs pods until a task completes successfully. Created by a CronJob, or by you for one-off tasks.',
+  what:'A Job runs one or more pods to completion. If a pod fails it retries up to backoffLimit. When the required number of pods succeed, the Job is complete and no more pods are started.',
+  like:'A single work order: done when the work is done, not kept running forever.',
+  facts:['completions and parallelism control how many pods run','restartPolicy must be OnFailure or Never','ttlSecondsAfterFinished can delete it automatically'],
+  yaml:`apiVersion: batch/v1
+kind: Job
+metadata:
+  name: backup-28461
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: backup
+          image: backup-tool:2.1`},
+ hpa:{name:'HPA',full:'HorizontalPodAutoscaler',group:'Scaling',api:'autoscaling/v2',scope:'namespaced',color:'var(--c-rs)',
+  one:'Adds or removes pods automatically based on load (CPU, memory or custom metrics).',
+  what:'A HorizontalPodAutoscaler watches a metric for a Deployment or StatefulSet, every 15 seconds by default. If average CPU is above the target it raises replicas; if below, it lowers them, always staying between min and max. It only changes the replicas number; the Deployment and ReplicaSet do the rest.',
+  like:'A store manager who opens more checkout lanes when the queue grows and closes them when it\'s quiet.',
+  facts:['desired = ceil(current × currentUsage / target)','Needs metrics-server (or a custom metrics adapter)','Scales down slowly (5-minute stabilization) to avoid flapping','Pods must have resource requests for CPU % to mean anything','"Horizontal" = more pods; vertical (VPA) = bigger pods'],
+  yaml:`apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: web
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: web
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70`},
+ svc:{name:'Service',group:'Networking',api:'v1',scope:'namespaced',color:'var(--accent)',helper:true,
+  one:'A stable address in front of a changing group of pods. Finds its pods by label.',
+  what:'Pods come and go and change IP. A Service gives them one fixed virtual IP and DNS name (web.default.svc). It selects pods by labels and forwards each connection to one ready pod. Ingress and HTTPProxy always route to Services, never straight to pods.',
+  like:'A company\'s main phone number that rings whichever employee is free.',
+  facts:['ClusterIP (inside the cluster), NodePort, LoadBalancer, or headless (clusterIP: None)','Only Ready pods receive traffic','Headless Services give each StatefulSet pod its own DNS name'],
+  yaml:`apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  selector:
+    app: web
+  ports:
+    - port: 80
+      targetPort: 80`},
+ ing:{name:'Ingress',group:'Networking',api:'networking.k8s.io/v1',scope:'namespaced',color:'var(--accent)',
+  one:'HTTP(S) routing rules from outside the cluster to Services, by host name and URL path.',
+  what:'An Ingress says things like "requests for shop.example.com/api go to Service api, everything else to Service web" and holds TLS certificates. It is only a set of rules: an Ingress controller (NGINX, Traefik, HAProxy, Contour…) must be installed to read them and actually proxy the traffic.',
+  like:'The reception desk sign that tells visitors which floor and office to go to.',
+  facts:['Needs an Ingress controller; without one, nothing happens','ingressClassName picks which controller handles it','Rules: host + path → Service:port','The newer Gateway API is its long-term successor'],
+  yaml:`apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shop
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [shop.example.com]
+      secretName: shop-tls
+  rules:
+    - host: shop.example.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port: { number: 80 }`},
+ proxy:{name:'HTTPProxy',group:'Networking',api:'projectcontour.io/v1',scope:'namespaced',color:'var(--accent)',
+  one:'Contour\'s more powerful version of Ingress: same job, more routing features. Only works if Contour is your ingress controller.',
+  what:'HTTPProxy is a custom resource added by the Contour ingress controller (common on OpenShift/OKD and others). Like an Ingress it routes outside HTTP traffic to Services, but it also supports weighted routing between Services (canary releases), header matching, per-route timeouts and retries, and delegating parts of a domain to other namespaces.',
+  like:'The same reception desk, but the receptionist can also send 10% of visitors to the new office to try it out.',
+  facts:['A CRD: exists only where Contour is installed','Weights split traffic between Services (e.g. 90/10 canary)','includes: delegate /blog to another team\'s namespace','Ingress and HTTPProxy are alternatives; you pick one per route'],
+  yaml:`apiVersion: projectcontour.io/v1
+kind: HTTPProxy
+metadata:
+  name: shop
+spec:
+  virtualhost:
+    fqdn: shop.example.com
+    tls: { secretName: shop-tls }
+  routes:
+    - conditions:
+        - prefix: /api
+      services:
+        - name: api
+          port: 80
+          weight: 90
+        - name: api-canary
+          port: 80
+          weight: 10
+      timeoutPolicy:
+        response: 30s`},
+ pvc:{name:'PVC',full:'PersistentVolumeClaim',group:'Storage',api:'v1',scope:'namespaced',color:'var(--c-sto)',
+  one:'A request for storage: "I need 10Gi I can write to". Pods mount the claim, not the disk.',
+  what:'A PersistentVolumeClaim is how an app asks for storage without knowing where it comes from. It states a size, an access mode and optionally a StorageClass. Kubernetes binds it to a matching PersistentVolume (or creates one). The pod then mounts the claim. If the pod moves to another node, the claim and its data follow it.',
+  like:'A storage-unit rental request: you say what size you need; the facility assigns you a unit.',
+  facts:['Access modes: ReadWriteOnce (one node), ReadOnlyMany, ReadWriteMany, ReadWriteOncePod','Bound 1:1 to a PV','Lives in a namespace, like the app that uses it','StatefulSets create one per pod automatically'],
+  yaml:`apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-db-0
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 10Gi`},
+ pv:{name:'PV',full:'PersistentVolume',group:'Storage',api:'v1',scope:'cluster-scoped',color:'var(--c-sto)',
+  one:'An actual piece of storage in the cluster: a cloud disk, an NFS share, a Ceph volume.',
+  what:'A PersistentVolume represents real storage that exists independently of any pod. An admin can create PVs by hand, but usually a StorageClass creates them on demand when a PVC asks. Its reclaim policy decides what happens when the claim is deleted: Delete the disk, or Retain it for manual recovery.',
+  like:'The storage unit itself, with a real door and a real lock.',
+  facts:['Cluster-wide: not inside any namespace','Reclaim policy: Delete (common for dynamic) or Retain','Lifecycle: Available → Bound → Released','Backed by a CSI driver for the actual storage system'],
+  yaml:`apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-0001
+spec:
+  capacity: { storage: 10Gi }
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Delete
+  storageClassName: standard
+  csi:
+    driver: ebs.csi.aws.com
+    volumeHandle: vol-0a1b2c3d`},
+ ctr:{name:'Container',group:'Containers',api:'(inside a Pod spec)',scope:'—',color:'var(--ink)',
+  one:'A running program, isolated from the rest of the machine, started from an image. Pods hold one or more of them.',
+  what:'A container is an ordinary Linux process that the kernel isolates. Namespaces give it its own view of files (the image), processes and hostname, and inside a pod it shares the pod\'s network. Cgroups cap how much CPU and memory it may use. It is not a virtual machine: every container on a node shares that node\'s kernel, which is why containers start in milliseconds.',
+  like:'A sealed workstation in an open-plan office: its own desk, tools and walls, but the same building, power and air as everyone else.',
+  facts:['Started from an image; changes it writes are lost when it restarts (use volumes for data)','Kubernetes command overrides the image ENTRYPOINT; args overrides CMD','A failing liveness probe restarts the container, not the pod','Init containers run to completion first; sidecars run next to the main one','Runtime on the node (containerd, CRI-O) creates it, the kubelet tells it to'],
+  yaml:`# Containers live inside a Pod template
+spec:
+  containers:
+    - name: web
+      image: registry.example.com/shop/web:v2
+      command: [web-server]          # replaces ENTRYPOINT
+      args: [--port=8080]            # replaces CMD
+      ports:
+        - containerPort: 8080
+      env:
+        - name: LOG_LEVEL
+          value: info
+      resources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits:   { cpu: 500m, memory: 256Mi }
+      volumeMounts:
+        - name: config
+          mountPath: /etc/web`},
+ image:{name:'Container image',group:'Containers',api:'OCI image',scope:'—',color:'var(--muted)',
+  one:'A read-only package of your app: filesystem layers plus settings (what to run, which user, which port).',
+  what:'An image is built from a Dockerfile. Each instruction (FROM, COPY, RUN) adds a read-only layer; the image also stores config such as ENTRYPOINT, CMD, ENV, USER and EXPOSE. It is named name:tag (web:v2), but its true identity is a content hash (sha256 digest), so the same image runs the same everywhere. Layers are shared, so pulling a new version downloads only the layers that changed.',
+  like:'A sealed meal kit with the recipe card inside: anyone with a kitchen (a container runtime) gets the same dish.',
+  facts:['Tag = movable label (v2, latest); digest = fixed fingerprint','Smaller base images pull faster and have fewer vulnerabilities','Build once, promote the same image through test, staging and production','Compiled languages like Go often ship a single static binary on a tiny base'],
+  yaml:`# Dockerfile
+FROM alpine:3.20
+COPY bin/web /usr/local/bin/web
+USER 10001
+EXPOSE 8080
+ENTRYPOINT ["web"]
+CMD ["serve"]
+
+# build and inspect
+docker build -t registry.example.com/shop/web:v2 .
+docker image inspect registry.example.com/shop/web:v2`},
+ registry:{name:'Image registry',group:'Containers',api:'OCI distribution API',scope:'outside the cluster',color:'var(--muted)',
+  one:'The server that stores images. CI pushes to it; every node pulls from it.',
+  what:'A registry (Docker Hub, GitLab Container Registry, Harbor, Quay, a cloud registry, OpenShift\'s internal one) stores image layers and manifests. CI pushes an image after building it. When a pod is scheduled, that node\'s kubelet asks the container runtime to pull the image, unless it is already cached and the pull policy allows reuse.',
+  like:'A warehouse of meal kits: the factory (CI) ships kits in, each restaurant (node) orders the ones it needs.',
+  facts:['Private registries need imagePullSecrets on the pod or service account','imagePullPolicy: IfNotPresent, Always or Never','ImagePullBackOff = the node could not pull (wrong name, tag or credentials)','Pin by digest (image@sha256:…) to be sure what runs'],
+  yaml:`apiVersion: v1
+kind: Pod
+metadata:
+  name: web
+spec:
+  imagePullSecrets:
+    - name: registry-credentials
+  containers:
+    - name: web
+      image: registry.example.com/shop/web:v2
+      imagePullPolicy: IfNotPresent`},
+ sc:{name:'StorageClass',group:'Storage',api:'storage.k8s.io/v1',scope:'cluster-scoped',color:'var(--c-sto)',helper:true,
+  one:'A recipe for creating PVs on demand: which storage system, which disk type.',
+  what:'When a PVC names a StorageClass and no PV fits, the class\'s provisioner creates a new disk and a PV for it. This is called dynamic provisioning, and it is how most clusters get PVs today.',
+  like:'The facility\'s catalogue: "standard unit" or "climate-controlled unit".',
+  facts:['One class can be marked default','volumeBindingMode: WaitForFirstConsumer creates the disk in the pod\'s zone'],
+  yaml:`apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: standard
+provisioner: ebs.csi.aws.com
+reclaimPolicy: Delete
+volumeBindingMode: WaitForFirstConsumer`},
+};
+
+/* ---------- schema geometry ---------- */
+const B={ // boxes: cx, cy, w, sub
+ ing:{x:120,y:150,w:150,s:'host/path rules'},
+ proxy:{x:320,y:150,w:150,s:'Contour CRD'},
+ hpa:{x:740,y:150,w:150,s:'min 3 · max 10'},
+ cron:{x:1095,y:150,w:140,s:'"0 2 * * *"'},
+ svc:{x:215,y:250,w:140,s:'selector app=web'},
+ deploy:{x:540,y:250,w:150,s:'replicas: 3'},
+ job:{x:1095,y:250,w:140,s:'run to completion'},
+ ds:{x:330,y:350,w:140,s:'1 per node'},
+ rs:{x:540,y:350,w:150,s:'web-7d9f6c · 3'},
+ ss:{x:745,y:350,w:150,s:'db · 2 · ordered'},
+ rc:{x:955,y:350,w:190,s:'legacy · 1'},
+ pvc0:{x:324,y:715,w:140,s:'10Gi · RWO',id:'pvc',label:'PVC data-db-0'},
+ pvc1:{x:714,y:715,w:140,s:'10Gi · RWO',id:'pvc',label:'PVC data-db-1'},
+ pv0:{x:324,y:805,w:140,s:'cloud disk',id:'pv',label:'PV pv-0001'},
+ pv1:{x:714,y:805,w:140,s:'cloud disk',id:'pv',label:'PV pv-0002'},
+ sc:{x:1010,y:760,w:170,s:'provisions PVs'},
+ registry:{x:130,y:715,w:180,s:'outside the cluster',ext:true},
+ image:{x:130,y:805,w:180,s:'nginx:1.27 · layers + config'},
+};
+const NODES=[{x:30,name:'node-1'},{x:420,name:'node-2'},{x:810,name:'node-3'}];
+const PODS=[ // node index, col, row, name, owner
+ [0,0,0,'web-7d9f6c-a1','rs','nginx:1.27'],[0,1,0,'agent-q2x','ds','fluent-bit:3.0'],[0,2,0,'db-0','ss','postgres:16'],
+ [1,0,0,'web-7d9f6c-b2','rs','nginx:1.27'],[1,1,0,'agent-k8m','ds','fluent-bit:3.0'],[1,2,0,'db-1','ss','postgres:16'],
+ [2,0,0,'web-7d9f6c-c3','rs','nginx:1.27'],[2,1,0,'agent-m4z','ds','fluent-bit:3.0'],[2,2,0,'legacy-z9p','rc','legacy-app:1.0'],[2,2,1,'backup-28461','job','backup-tool:2.1'],
+];
+const OWN_COLOR={rs:'var(--c-rs)',ds:'var(--c-ds)',ss:'var(--c-ss)',rc:'var(--c-rc)',job:'var(--c-job)'};
+const podPos=([n,c,r])=>({x:NODES[n].x+14+c*114, y:476+r*72, w:104, h:64});
+
+/* relation list: from, to, label, style, color */
+const REL=[
+ ['ing','svc','routes to','solid','var(--accent)'],
+ ['proxy','svc','routes to','solid','var(--accent)'],
+ ['hpa','deploy','scales','dot','var(--c-rs)'],
+ ['hpa','ss','can scale','dot','var(--c-ss)'],
+ ['deploy','rs','owns','solid','var(--c-rs)'],
+ ['cron','job','creates','solid','var(--c-job)'],
+ ['rs','pod','creates pods','solid','var(--c-rs)'],
+ ['ds','pod','one pod per node','solid','var(--c-ds)'],
+ ['ss','pod','creates db-0, db-1','solid','var(--c-ss)'],
+ ['rc','pod','creates pods','solid','var(--c-rc)'],
+ ['job','pod','runs pod','solid','var(--c-job)'],
+ ['svc','pod','selects by label','dash','var(--accent)'],
+ ['ss','pvc','one PVC per pod','dash','var(--c-ss)'],
+ ['pod','pvc','mounts','solid','var(--c-sto)'],
+ ['pvc','pv','bound to','solid','var(--c-sto)'],
+ ['sc','pv','provisions','dash','var(--c-sto)'],
+ ['node','pod','runs','solid','var(--muted)'],
+ ['cluster','node','contains','solid','var(--muted)'],
+ ['pod','ctr','contains','solid','var(--muted)'],
+ ['image','ctr','starts as','solid','var(--muted)'],
+ ['image','registry','pushed to','solid','var(--muted)'],
+ ['registry','node','pulled by kubelet','dash','var(--muted)'],
+];
+
+/* ---------- draw ---------- */
+const svg=$('#schema');
+const defs=mk('defs',{},svg);
+const markerFor={};
+function marker(color){
+  if(markerFor[color]) return markerFor[color];
+  const id='m'+Object.keys(markerFor).length;
+  const m=mk('marker',{id,viewBox:'0 0 10 10',refX:'9',refY:'5',markerWidth:'7',markerHeight:'7',orient:'auto-start-reverse'},defs);
+  mk('path',{d:'M0 0 L10 5 L0 10 z',style:`fill:${color}`},m);
+  return markerFor[color]=id;
+}
+const layers={frames:mk('g',{},svg),edges:mk('g',{},svg),labels:mk('g',{},svg),boxes:mk('g',{},svg)};
+const hitEls=[]; // {el, ids:[...]}
+function hit(g,id){ g.classList.add('hit'); g.setAttribute('tabindex','0'); g.setAttribute('role','button'); g.setAttribute('data-id',id); g.setAttribute('aria-label',D[id].name);
+  g.addEventListener('click',e=>{e.stopPropagation();select(id);});
+  g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(id);}}); }
+
+// cluster frame
+const cl=mk('g',{class:'box'},layers.frames);
+mk('rect',{x:10,y:10,width:1180,height:840,rx:18,class:'frame'},cl);
+const clLab=mk('g',{class:'box'},layers.boxes); hit(clLab,'cluster');
+mk('rect',{x:24,y:18,width:96,height:24,rx:6,class:'b'},clLab);
+tx(clLab,72,35,'CLUSTER','frame-l');
+// control plane
+const cp=mk('g',{class:'box cp','data-part':'cluster'},layers.boxes); hit(cp,'cluster');
+mk('rect',{x:140,y:20,width:1036,height:64,rx:10,class:'b'},cp);
+tx(cp,214,50,'Control plane','t'); tx(cp,214,68,'the brain','s');
+[['kube-apiserver',420],['etcd',600],['scheduler',760],['controller-manager',960]].forEach(([n,x])=>{
+  const w=n.length*7.4+22; mk('rect',{x:x-w/2,y:37,width:w,height:30,rx:6,class:'chipr'},cp); tx(cp,x,56,n,'chipt');
+});
+tx(layers.frames,215,112,'↓ traffic from the internet','el');
+// nodes
+NODES.forEach((n,i)=>{
+  const g=mk('g',{class:'box node'},layers.boxes); hit(g,'node');
+  mk('rect',{x:n.x,y:410,width:360,height:215,rx:12,class:'b'},g);
+  tx(g,n.x+16,434,n.name,'t','start');
+  tx(g,n.x+344,434,'kubelet · kube-proxy · runtime','s','end');
+  mk('line',{x1:n.x+12,y1:446,x2:n.x+348,y2:446,stroke:'var(--line)'},g);
+});
+tx(layers.frames,600,654,'Storage','frame-l');
+tx(layers.frames,130,654,'Images','frame-l');
+// pods
+const podEls=[];
+PODS.forEach(p=>{
+  const P=podPos(p), owner=p[4], col=OWN_COLOR[owner];
+  const g=mk('g',{class:'box pod','data-owner':owner},layers.boxes); hit(g,'pod');
+  mk('rect',{x:P.x,y:P.y,width:P.w,height:P.h,rx:8,class:'b',style:`stroke:${col};fill:color-mix(in srgb, ${col} calc(var(--tint)*100%), var(--surface))`},g);
+  tx(g,P.x+P.w/2,P.y+15,p[3],'t');
+  const cg=mk('g',{class:'box ctr'},g); hit(cg,'ctr');
+  mk('rect',{x:P.x+6,y:P.y+22,width:P.w-12,height:35,rx:5,class:'b'},cg);
+  tx(cg,P.x+P.w/2,P.y+35,'container','s');
+  tx(cg,P.x+P.w/2,P.y+50,p[5],'s');
+  podEls.push({g,owner,P,name:p[3]});
+});
+// boxes
+Object.entries(B).forEach(([key,b])=>{
+  const id=b.id||key, d=D[id];
+  const g=mk('g',{class:'box'},layers.boxes); hit(g,id);
+  mk('rect',{x:b.x-b.w/2,y:b.y-24,width:b.w,height:48,rx:9,class:'b'+(b.ext?' ext':'')},g);
+  mk('rect',{x:b.x-b.w/2,y:b.y-24,width:6,height:48,rx:3,style:`fill:${d.color}`},g);
+  tx(g,b.x+3,b.y-2,b.label||d.name,'t');
+  tx(g,b.x+3,b.y+15,b.s,'s');
+  b.g=g;
+});
+// edges
+const edgeEls=[];
+function edge(x1,y1,x2,y2,label,style,color,ids,lx,ly){
+  const dash=style==='dash'?'7 5':style==='dot'?'2 5':'';
+  const p=mk('path',{d:`M${x1} ${y1} L${x2} ${y2}`,class:'e',style:`stroke:${color}`,'stroke-dasharray':dash,'marker-end':`url(#${marker(color)})`},layers.edges);
+  let lab=null;
+  if(label){
+    const mx=lx??(x1+x2)/2, my=ly??(y1+y2)/2, w=label.length*6.5+10;
+    lab=mk('g',{class:'lab'},layers.labels);
+    mk('rect',{x:mx-w/2,y:my-9,width:w,height:17,rx:4,class:'elbg'},lab);
+    tx(lab,mx,my+4,label,'el');
+  }
+  edgeEls.push({p,lab,ids});
+}
+const bot=k=>[B[k].x,B[k].y+24], top=k=>[B[k].x,B[k].y-24];
+edge(...bot('ing'),B.svc.x-30,B.svc.y-24,'routes to','solid','var(--accent)',['ing','svc']);
+edge(...bot('proxy'),B.svc.x+30,B.svc.y-24,'routes to','solid','var(--accent)',['proxy','svc']);
+edge(B.hpa.x-40,B.hpa.y+24,B.deploy.x+40,B.deploy.y-24,'scales','dot','var(--c-rs)',['hpa','deploy']);
+edge(...bot('hpa'),...top('ss'),'can scale','dot','var(--c-ss)',['hpa','ss'],B.hpa.x,250);
+edge(...bot('deploy'),...top('rs'),'owns','solid','var(--c-rs)',['deploy','rs']);
+edge(...bot('cron'),...top('job'),'creates','solid','var(--c-job)',['cron','job']);
+// controller → each owned pod
+const ctrlOf={rs:'rs',ds:'ds',ss:'ss',rc:'rc',job:'job'};
+Object.keys(ctrlOf).forEach(k=>{
+  const [x,y]=bot(k), col=OWN_COLOR[k];
+  podEls.filter(p=>p.owner===k).forEach((p,i)=>{
+    edge(x,y,p.P.x+p.P.w/2,p.P.y,null,'solid',col,[k,'pod','pod:'+p.name]);
+  });
+});
+// labels for controller→pod bundles
+[['rs','owns pods',540,392],['ds','1 per node',330,392],['ss','db-0, db-1',745,392],['rc','owns pod',955,392],['job','runs pod',1135,312]].forEach(([k,l,x,y])=>{
+  const w=l.length*6.5+10, g=mk('g',{class:'lab'},layers.labels);
+  mk('rect',{x:x-w/2,y:y-9,width:w,height:17,rx:4,class:'elbg'},g); tx(g,x,y+4,l,'el');
+  edgeEls.push({p:null,lab:g,ids:[k,'pod']});
+});
+// service → rs pods (selector)
+podEls.filter(p=>p.owner==='rs').forEach(p=>{
+  edge(B.svc.x-40,B.svc.y+24,p.P.x+20,p.P.y,null,'dash','var(--accent)',['svc','pod','pod:'+p.name]);
+});
+{ const g=mk('g',{class:'lab'},layers.labels); const l='selects app=web',w=l.length*6.5+10; mk('rect',{x:150-w/2,y:300-9,width:w,height:17,rx:4,class:'elbg'},g); tx(g,150,304,l,'el'); edgeEls.push({p:null,lab:g,ids:['svc','pod']}); }
+// db pods → pvc → pv
+podEls.filter(p=>p.owner==='ss').forEach((p,i)=>{
+  const k=i?'pvc1':'pvc0', v=i?'pv1':'pv0';
+  edge(p.P.x+p.P.w/2,p.P.y+p.P.h,B[k].x,B[k].y-24,'mounts','solid','var(--c-sto)',['pod','pvc','pod:'+p.name],B[k].x,668);
+  edge(B[k].x,B[k].y+24,B[v].x,B[v].y-24,'bound to','solid','var(--c-sto)',['pvc','pv']);
+  if(i) edge(B.sc.x-85,B.sc.y+10,B[v].x+70,B[v].y-8,'provisions','dash','var(--c-sto)',['sc','pv']);
+});
+// SS → PVC templates (curve around right of node-2)
+{ const p=mk('path',{d:`M${B.ss.x+75} ${B.ss.y} C 820 380, 800 685, ${B.pvc1.x+70} ${B.pvc1.y}`,class:'e',style:'stroke:var(--c-ss)','stroke-dasharray':'7 5','marker-end':`url(#${marker('var(--c-ss)')})`},layers.edges);
+  const g=mk('g',{class:'lab'},layers.labels); const l='volumeClaimTemplates',w=l.length*6.5+10; mk('rect',{x:850-w/2,y:668-9,width:w,height:17,rx:4,class:'elbg'},g); tx(g,850,672,l,'el');
+  edgeEls.push({p,lab:g,ids:['ss','pvc']}); }
+
+edge(B.image.x,B.image.y-24,B.registry.x,B.registry.y+24,'pushed to','solid','var(--muted)',['image','registry']);
+edge(B.registry.x,B.registry.y-24,B.registry.x,625,'pulled by kubelet','dash','var(--muted)',['registry','node']);
+
+// legend
+$('#legend').innerHTML=[
+  ['solid','owns / creates / routes'],['dash','selects by label or template'],['dot','scales']
+].map(([s,l])=>`<span class="it"><svg viewBox="0 0 34 10"><line x1="1" y1="5" x2="33" y2="5" stroke="currentColor" stroke-width="2" ${s==='dash'?'stroke-dasharray="7 5"':s==='dot'?'stroke-dasharray="2 5"':''}/></svg>${l}</span>`).join('')+
+  [['--c-rs','Deployment / ReplicaSet pods'],['--c-ds','DaemonSet pods'],['--c-ss','StatefulSet pods'],['--c-rc','ReplicationController pod'],['--c-job','CronJob → Job pod'],['--accent','traffic'],['--c-sto','storage']]
+  .map(([c,l])=>`<span class="it"><span class="sw" style="background:var(${c})"></span>${l}</span>`).join('');
+
+/* ---------- selection ---------- */
+function related(id){
+  const out=new Set([id]);
+  REL.forEach(([a,b])=>{ if(a===id) out.add(b); if(b===id) out.add(a); });
+  return out;
+}
+function select(id){
+  const rel=related(id);
+  // boxes
+  svg.querySelectorAll('[data-id]').forEach(g=>{
+    const gid=g.getAttribute('data-id');
+    let on=rel.has(gid);
+    if(gid==='pod'){ const o=g.getAttribute('data-owner');
+      if(['rs','ds','ss','rc','job'].includes(id)) on=o===id;
+      else if(id==='deploy'||id==='hpa') on=o==='rs'||(id==='hpa'&&o==='ss');
+      else if(id==='svc') on=o==='rs';
+      else if(id==='pvc'||id==='pv'||id==='sc') on=o==='ss';
+      else if(id==='cron') on=o==='job';
+      else on=true; }
+    if(gid==='ctr') on=true;
+    if(['ctr','image','registry'].includes(id)&&(gid==='pod'||gid==='ctr'||gid==='node')) on=true;
+    if(id==='cluster') on=true;
+    if(id==='node'&&gid!=='cluster') on=gid==='node'||gid==='pod'||gid==='ctr'||gid==='registry';
+    g.classList.toggle('dim',!on);
+    g.classList.toggle('sel',gid===id);
+  });
+  edgeEls.forEach(e=>{
+    const on= id==='cluster' || e.ids.includes(id) || (id==='deploy'&&e.ids[0]==='rs') || (id==='cron'&&e.ids[0]==='job') || (id==='hpa'&&e.ids[0]==='deploy');
+    e.p&&e.p.classList.toggle('dim',!on); e.lab&&e.lab.classList.toggle('dim',!on);
+  });
+  renderDetail(id);
+}
+function relText(id){
+  const lines=[];
+  REL.forEach(([a,b,l])=>{
+    if(a===id) lines.push({to:b,t:`${l} → ${D[b].name}`});
+    else if(b===id) lines.push({to:a,t:`${D[a].name} ${l} it`});
+  });
+  return lines;
+}
+const hl=s=>esc(s).replace(/^(\s*-?\s*)([A-Za-z][\w.\/-]*):/gm,'$1<span class="k">$2</span>:').replace(/(#.*)$/gm,'<span class="c">$1</span>');
+function renderDetail(id){
+  const d=D[id];
+  $('#detail').innerHTML=`
+    <div class="meta"><span class="pill">${esc(d.group)}</span><span class="pill">${esc(d.api)}</span><span class="pill">${esc(d.scope)}</span>${d.short?`<span class="pill">short: ${esc(d.short)}</span>`:''}</div>
+    <h2>${esc(d.full?d.name+' · '+d.full:d.name)}</h2>
+    <p class="what">${esc(d.what)}</p>
+    <p class="analogy">${esc(d.like)}</p>
+    <div><div class="sub">Key facts</div><ul>${d.facts.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></div>
+    <div><div class="sub">Connected to</div><div class="rels">${relText(id).map(r=>`<button class="rel" data-go="${r.to}">${esc(r.t)}</button>`).join('')}</div></div>
+    <div><div class="sub">Minimal YAML</div><pre>${hl(d.yaml)}</pre></div>`;
+}
+$('#detail').addEventListener('click',e=>{ const b=e.target.closest('[data-go]'); if(b) select(b.dataset.go); });
+svg.addEventListener('click',()=>{ select('cluster'); });
+
+/* ---------- cards ---------- */
+const ORDER=[['Infrastructure',['cluster','node']],['Containers: what actually runs',['ctr','image','registry']],['Workloads: what runs',['pod','deploy','rs','rc','ss','ds','cron','job']],['Scaling',['hpa']],['Networking: how traffic gets in',['ing','proxy','svc']],['Storage: where data lives',['pvc','pv','sc']]];
+$('#groups').innerHTML=ORDER.map(([g,ids])=>`<div class="group"><h3>${g}</h3><div class="cards">${ids.map(id=>{const d=D[id];
+  return `<button class="card" data-card="${id}" style="--cc:${d.color==='var(--ink)'?'var(--ink)':d.color}">
+    <span class="nm"><b>${esc(d.name)}${d.short?` <span>(${esc(d.short)})</span>`:''}</b><span>${d.helper?'supporting':esc(d.scope)}</span></span>
+    <p>${esc(d.one)}</p>
+    <ul>${d.facts.slice(0,3).map(f=>`<li>${esc(f)}</li>`).join('')}</ul></button>`;}).join('')}</div></div>`).join('');
+$('#groups').addEventListener('click',e=>{ const c=e.target.closest('[data-card]'); if(!c) return; select(c.dataset.card); $('.layout').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'}); });
+
+select('deploy');
+})();
+</script>
+<script>
+(function(){
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const LANES=[['dev','Developer'],['ci','CI runner'],['reg','Registry'],['k8s','Kubernetes'],['user','User']];
+const ARTS=[['Source code','.go files in Git'],['Binary','one static Linux executable'],['Image','read-only layers + run settings, name:tag'],['Image in registry','stored by sha256 digest, ready to pull'],['Desired state','Deployment → ReplicaSet → Pod objects in etcd'],['Container','an isolated process running on a node'],['Serving','a ready endpoint behind a Service']];
+const STEPS=[
+ {lane:'dev',art:0,t:'Write and push',c:'git push',g:'You change code and push a commit or open a merge request. The Git server (GitHub, GitLab) starts a CI pipeline: a list of jobs that run on CI runners, usually each inside its own throwaway container.',tip:'Nothing about Kubernetes has happened yet. Everything up to step 6 is ordinary CI.'},
+ {lane:'ci',art:1,t:'Compile',c:'go build',g:'The compiler turns source into one executable for the target system (Linux, amd64 or arm64). With CGO_ENABLED=0 Go links everything statically, so the binary needs no Go installation and no shared libraries where it runs. Version info can be stamped in with -ldflags.',tip:'The binary must be built for the node\'s OS and CPU, not your laptop\'s. A Mac-built binary will not start in a Linux container.'},
+ {lane:'ci',art:1,t:'Test and lint',c:'go test',g:'Unit tests and linters run on the same commit. A failure stops the pipeline, so a broken build never becomes an image.',tip:'Cheap checks first: they fail fast and save runner time.'},
+ {lane:'ci',art:2,t:'Build the image',c:'docker build',g:'docker build (or Buildah, Kaniko, BuildKit) follows the Dockerfile. FROM picks a base image, COPY adds your binary, and each instruction becomes a read-only layer. The image also records what to run (ENTRYPOINT, CMD), as which user and on which port. Many teams compile inside a multi-stage Dockerfile, so steps 2 and 4 happen in one command and the final image holds only the binary.',tip:'An image is not a running thing. It is a package, like a .zip with a recipe card. Nothing runs until step 10.'},
+ {lane:'reg',art:3,t:'Push to the registry',c:'docker push',g:'The image is tagged with the registry address and pushed. The registry stores each layer by its content hash and skips layers it already has. The tag (v2) is a movable pointer to a digest (sha256:…), and the digest never changes.',tip:'Use unique tags (commit SHA or version), not latest. With latest you can\'t tell which code a pod is running.'},
+ {lane:'ci',art:3,t:'Scan',c:'CVE scan',g:'A scanner (Trivy, Grype, the registry\'s built-in scanner) checks the packages inside the image for known vulnerabilities. Policies can block the deploy if something critical is found.',tip:'Small base images like distroless or scratch have fewer packages, so fewer findings.'},
+ {lane:'ci',art:4,t:'Deploy',c:'helm / kubectl / GitOps',g:'The new image tag has to reach the cluster. Helm fills a chart\'s templates with values and produces Kubernetes YAML; kubectl apply sends plain YAML; GitOps tools (Argo CD, Flux) watch a Git repo and apply whatever it says. Either way, the result is updated objects sent to the API server.',tip:'You never tell Kubernetes "start a container". You change the desired state and let controllers do the rest.'},
+ {lane:'k8s',art:4,t:'Controllers react',c:'new ReplicaSet',g:'The API server validates the new Deployment and saves it in etcd. The image tag changed, so the pod template changed: the Deployment controller creates a new ReplicaSet, and that ReplicaSet creates Pod objects. They have no node yet, so they are Pending.',tip:'maxSurge and maxUnavailable set the pace: e.g. one extra pod at a time, never fewer than the desired count ready.'},
+ {lane:'k8s',art:4,t:'Schedule',c:'pick a node',g:'The scheduler picks a node with enough free CPU and memory according to the pod\'s resource requests, respecting taints, tolerations and affinity, and writes the node name into the pod.',tip:'If no node has room, the pod stays Pending with a FailedScheduling event. A cluster autoscaler may add a node.'},
+ {lane:'k8s',art:5,t:'Pull and start the container',c:'kubelet + runtime',g:'The kubelet on that node tells the container runtime (containerd or CRI-O) to pull the layers it doesn\'t have, unpack them into a root filesystem, and start the process inside Linux namespaces (its own files, process list and hostname, sharing the pod\'s network) with cgroup CPU and memory limits. ConfigMaps, Secrets and volumes are mounted and environment variables set. In a pod spec, command replaces the image ENTRYPOINT and args replaces CMD.',tip:'ImagePullBackOff here means a wrong image name, a missing tag or missing registry credentials (imagePullSecrets).'},
+ {lane:'k8s',art:6,t:'Ready, then roll on',c:'probes, endpoints',g:'The kubelet runs the readiness probe. Once it passes, the pod becomes an endpoint of its Service and starts getting traffic. The Deployment then retires one old pod: it is removed from the endpoints, runs its preStop hook, receives SIGTERM, and is killed if it hasn\'t exited by the grace period. This repeats until every pod runs the new image.',tip:'Handle SIGTERM in your app: stop accepting new requests, finish in-flight ones, then exit.'},
+ {lane:'user',art:6,t:'A user calls the service',c:'HTTPS request',g:'The user\'s request resolves DNS to a load balancer and reaches the ingress controller, which applies the Ingress or HTTPProxy rules (host, path, TLS) and forwards to the Service. kube-proxy rules send it to one ready pod\'s IP and port, where your process handles it. The response goes back the same way.',tip:'Users never see pods or nodes. They see one hostname; everything behind it can be replaced at any time.'},
+];
+const tpl=$('#shipCode').content;
+let cur=0;
+function render(){
+  const st=STEPS[cur];
+  $('#arts').innerHTML=ARTS.map((a,i)=>`<div class="art ${i<st.art?'done':i===st.art?'now':'later'}"><span class="ix">${i===0?'starts as':'becomes'}</span><b>${a[0]}</b><span>${a[1]}</span>${i===2?'<div class="layers" aria-hidden="true"><i></i><i></i><i></i><i></i></div>':''}</div>`).join('');
+  let h=LANES.map(l=>`<div class="lh">${l[1]}</div>`).join('');
+  STEPS.forEach((s,i)=>LANES.forEach(l=>{ h+=`<div class="lc">${l[0]===s.lane?`<button class="stepbtn ${i===cur?'on':i<cur?'past':''}" data-i="${i}"><b>${i+1}. ${esc(s.t)}</b><small>${esc(s.c)}</small></button>`:''}</div>`; }));
+  $('#lanes').innerHTML=h;
+  const pre=tpl.querySelector(`pre[data-step="${cur+1}"]`);
+  $('#shipDetail').innerHTML=`
+    <div class="nav"><button class="btn" data-nav="-1" ${cur===0?'disabled':''}>Back</button><button class="btn primary" data-nav="1" ${cur===STEPS.length-1?'disabled':''}>Next</button><span class="count">step ${cur+1} of ${STEPS.length}</span></div>
+    <div class="meta"><span class="pill">${LANES.find(l=>l[0]===st.lane)[1]}</span><span class="pill">result: ${ARTS[st.art][0]}</span></div>
+    <h3>${cur+1}. ${esc(st.t)}</h3>
+    <p>${esc(st.g)}</p>
+    <div class="tip">${esc(st.tip)}</div>
+    ${pre?pre.outerHTML:''}`;
+}
+document.getElementById('ship').addEventListener('click',e=>{
+  const b=e.target.closest('[data-i]'); if(b){ cur=+b.dataset.i; render(); return; }
+  const n=e.target.closest('[data-nav]'); if(n&&!n.disabled){ cur=Math.max(0,Math.min(STEPS.length-1,cur+ +n.dataset.nav)); render(); }
+});
+render();
+})();
+</script>
+</body>
+</html>

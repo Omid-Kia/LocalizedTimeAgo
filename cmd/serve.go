@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/cache"
 	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/db"
+	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/guide"
 	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/handler"
 	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/middleware"
 	"gitlab.snapp.ir/iOS/omid-onboarding-go/internal/repository"
@@ -171,6 +172,7 @@ func newServer(h *handler.URLHandler, m *telemetry.Metrics, g prometheus.Gathere
 	version := api.Group(fmt.Sprintf("/v%d", cfg.Version.API))
 	urls := version.Group("/urls")
 	urls.POST("", h.Create, middleware.RateLimit(limiter))
+	e.GET(guide.KubernetesPath, guide.Kubernetes)
 	e.GET("/:code", h.Redirect)
 	return e
 }
