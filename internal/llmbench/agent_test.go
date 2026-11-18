@@ -69,6 +69,32 @@ func TestNextWeekly(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestHealthWindowAndSchedule(t *testing.T) {
+	loc := time.FixedZone("TEH", 3*3600+1800)
+	at := func(day, hour, minute int) time.Time { return time.Date(2026, 11, day, hour, minute, 0, 0, loc) } // Nov 21 2026 is a Saturday
+	w, err := parseWindow("sat 01:00-wed 20:00")
+	require.NoError(t, err)
+	require.False(t, w.Contains(at(21, 0, 59)), "Saturday before 01:00")
+	require.True(t, w.Contains(at(21, 1, 0)), "Saturday 01:00")
+	require.True(t, w.Contains(at(22, 12, 0)), "Sunday")
+	require.True(t, w.Contains(at(25, 20, 0)), "Wednesday 20:00 is the last slot")
+	require.False(t, w.Contains(at(25, 20, 1)), "after Wednesday 20:00")
+	require.False(t, w.Contains(at(26, 12, 0)), "Thursday")
+	require.False(t, w.Contains(at(27, 12, 0)), "Friday")
+	none, err := parseWindow("always")
+	require.NoError(t, err)
+	require.True(t, none.Contains(at(26, 12, 0)))
+	_, err = parseWindow("sat-wed")
+	require.Error(t, err)
+
+	a := &Agent{cfg: AgentConfig{HealthEvery: time.Hour, HealthWindow: w}}
+	require.Equal(t, at(24, 15, 0), a.NextHealth(at(24, 14, 34), at(24, 14, 5)), "hourly checks land on the hour")
+	require.Equal(t, at(24, 14, 0), a.NextHealth(at(24, 14, 34), at(24, 13, 5)), "missed slot is due now")
+	require.Equal(t, at(25, 20, 0), a.NextHealth(at(25, 19, 30), at(25, 19, 0)), "Wednesday 20:00 runs")
+	require.Equal(t, at(28, 1, 0), a.NextHealth(at(25, 20, 30), at(25, 20, 0)), "then nothing until Saturday 01:00")
+	require.Equal(t, at(28, 1, 0), a.NextHealth(at(27, 10, 0), at(25, 20, 0)), "Friday waits for Saturday")
+}
+
 func TestShortDuration(t *testing.T) {
 	require.Equal(t, "1h", shortDuration(time.Hour))
 	require.Equal(t, "30m", shortDuration(30*time.Minute))

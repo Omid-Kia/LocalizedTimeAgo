@@ -762,7 +762,7 @@ function renderAgent(a) {
   $("#agCancel").classList.toggle("hidden", !pr); $("#agCancel").disabled = false;
   $("#agNext").textContent = `Next health check ${fmtTime(a.nextHealth)} · next benchmark ${fmtTime(a.nextBenchmark)}`;
   $("#agMeta").innerHTML = `${a.combos.length} combo${a.combos.length > 1 ? "s" : ""} in ${esc(a.config.provider)}: ` + a.combos.map((c) => `<b>${esc(c.spec.name)}</b>`).join(", ") +
-    (a.config.pinned ? `<br><b>${esc(a.config.pinned.split("/").pop())}</b> is pinned first where enabled` : "") + `<br>Health every ${esc(a.healthEvery)} · benchmark ${esc(a.schedule)} · ${a.config.tasks.length} tasks` +
+    (a.config.pinned ? `<br><b>${esc(a.config.pinned.split("/").pop())}</b> is pinned first where enabled` : "") + `<br>Health every ${esc(a.healthEvery)}${a.healthWindow && a.healthWindow !== "always" ? ` (${esc(a.healthWindow)})` : ""} · benchmark ${esc(a.schedule)} · ${a.config.tasks.length} tasks` +
     (a.passwordSet ? "" : `<br>⚠ 9router dashboard password not set, so combos can't be read or changed (Secret key <code>ninerouter-dashboard-password</code>).`);
   document.querySelectorAll("#agMode button").forEach((b) => b.classList.toggle("on", b.dataset.m === a.mode));
   $("#agHealth").disabled = $("#agBench").disabled = !!a.running;

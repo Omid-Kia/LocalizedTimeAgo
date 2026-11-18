@@ -105,6 +105,9 @@ llmbench:
     # propose: changes wait for approval on the page; auto: applied straight to 9router.
     mode: propose
     healthEvery: 1h
+    # Health checks only run inside this weekly window (both ends included), on the hour. The Saturday benchmark
+    # starts with its own health check. "always" disables the window.
+    healthWindow: "sat 01:00-wed 20:00"
     benchmark: "sat 01:00"
   secretKeys:
     accessToken: llmbench-access-token

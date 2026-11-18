@@ -64,11 +64,13 @@ type AgentConfig struct {
 	Pinned      string        `json:"pinned"`
 	Mode        string        `json:"mode"`
 	HealthEvery time.Duration `json:"-"`
-	BenchDay    time.Weekday  `json:"-"`
-	BenchHour   int           `json:"-"`
-	BenchMinute int           `json:"-"`
-	Tasks       []string      `json:"tasks"`
-	Password    string        `json:"-"`
+	// HealthWindow limits scheduled health checks to part of the week; nil means always.
+	HealthWindow *WeeklyWindow `json:"-"`
+	BenchDay     time.Weekday  `json:"-"`
+	BenchHour    int           `json:"-"`
+	BenchMinute  int           `json:"-"`
+	Tasks        []string      `json:"tasks"`
+	Password     string        `json:"-"`
 }
 
 // AgentConfigFromEnv reads LLMBENCH_AGENT_* settings.
@@ -114,6 +116,9 @@ func AgentConfigFromEnv() (AgentConfig, error) {
 			s.MinQuality = defaultMinQuality
 		}
 	}
+	if c.HealthWindow, err = parseWindow(getenv("LLMBENCH_AGENT_HEALTH_WINDOW", "sat 01:00-wed 20:00")); err != nil {
+		return c, err
+	}
 	if c.HealthEvery, err = time.ParseDuration(getenv("LLMBENCH_AGENT_HEALTH_EVERY", "1h")); err != nil || c.HealthEvery < time.Minute {
 		return c, fmt.Errorf("LLMBENCH_AGENT_HEALTH_EVERY must be a duration of at least 1m")
 	}
@@ -136,6 +141,61 @@ func parseWeekly(s string) (time.Weekday, int, int, error) {
 		return 0, 0, 0, fmt.Errorf("LLMBENCH_AGENT_BENCHMARK %q must look like \"sat 03:00\"", s)
 	}
 	return wd, t.Hour(), t.Minute(), nil
+}
+
+// WeeklyWindow is a span of the week, possibly wrapping past Saturday, with both ends included.
+type WeeklyWindow struct{ start, end int }
+
+const minutesPerWeek = 7 * 24 * 60
+
+// parseWindow parses "sat 01:00-wed 20:00"; "always" or "" means no window.
+func parseWindow(s string) (*WeeklyWindow, error) {
+	s = strings.TrimSpace(strings.ToLower(s))
+	if s == "" || s == "always" {
+		return nil, nil
+	}
+	from, to, ok := strings.Cut(s, "-")
+	fd, fh, fm, err1 := parseWeekly(from)
+	td, th, tm, err2 := parseWeekly(to)
+	if !ok || err1 != nil || err2 != nil {
+		return nil, fmt.Errorf("LLMBENCH_AGENT_HEALTH_WINDOW %q must look like \"sat 01:00-wed 20:00\" or \"always\"", s)
+	}
+	return &WeeklyWindow{start: int(fd)*1440 + fh*60 + fm, end: int(td)*1440 + th*60 + tm}, nil
+}
+
+// Contains reports whether t falls inside the window, in t's location.
+func (w *WeeklyWindow) Contains(t time.Time) bool {
+	if w == nil {
+		return true
+	}
+	m := int(t.Weekday())*1440 + t.Hour()*60 + t.Minute()
+	if w.start <= w.end {
+		return m >= w.start && m <= w.end
+	}
+	return m >= w.start || m <= w.end
+}
+
+// slotStart returns the start of the health-check slot containing t, aligned to local midnight, so hourly
+// checks land on the hour.
+func slotStart(t time.Time, every time.Duration) time.Time {
+	midnight := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
+	return midnight.Add(t.Sub(midnight).Truncate(every))
+}
+
+// NextHealth returns when the next scheduled health check is due after the one at last, skipping time outside
+// the health window.
+func (a *Agent) NextHealth(now, last time.Time) time.Time {
+	slot := slotStart(now, a.cfg.HealthEvery)
+	if !last.Before(slot) {
+		slot = slot.Add(a.cfg.HealthEvery)
+	}
+	for i := 0; i < minutesPerWeek; i++ {
+		if a.cfg.HealthWindow.Contains(slot) {
+			return slot
+		}
+		slot = slotStart(slot.Add(a.cfg.HealthEvery), a.cfg.HealthEvery)
+	}
+	return slot
 }
 
 // nextWeekly returns the first scheduled time strictly after from.
@@ -252,20 +312,24 @@ func (a *Agent) Start(ctx context.Context) {
 	}()
 }
 
+// tick runs whatever is due. A benchmark starts with its own health check, so a health check due at the same
+// time is not run separately.
 func (a *Agent) tick(ctx context.Context) {
-	var h HealthReport
-	a.load(ctx, "health", &h)
-	if time.Since(h.At) >= a.cfg.HealthEvery {
-		a.run(ctx, "health", a.health)
-	}
+	now := time.Now()
 	var last time.Time
 	a.load(ctx, "lastBenchmark", &last)
 	if last.IsZero() {
-		last = time.Now()
+		last = now
 		a.save(ctx, "lastBenchmark", last)
 	}
-	if !time.Now().Before(a.NextBenchmark(last)) || a.interruptedBenchmark(ctx) {
+	if !now.Before(a.NextBenchmark(last)) || a.interruptedBenchmark(ctx) {
 		a.run(ctx, "benchmark", a.benchmark)
+		return
+	}
+	var h HealthReport
+	a.load(ctx, "health", &h)
+	if !now.Before(a.NextHealth(now, h.At)) {
+		a.run(ctx, "health", a.health)
 	}
 }
 
@@ -724,7 +788,8 @@ func (a *Agent) Status(ctx context.Context) map[string]any {
 		"ranking":       r,
 		"combos":        combos,
 		"history":       hist,
-		"nextHealth":    h.At.Add(a.cfg.HealthEvery),
+		"nextHealth":    a.NextHealth(time.Now(), h.At),
+		"healthWindow":  os.Getenv("LLMBENCH_AGENT_HEALTH_WINDOW"),
 		"nextBenchmark": a.NextBenchmark(last),
 	}
 }

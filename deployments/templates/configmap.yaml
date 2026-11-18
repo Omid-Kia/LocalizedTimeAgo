@@ -32,6 +32,7 @@ data:
   LLMBENCH_AGENT_PINNED: {{ .pinned | quote }}
   LLMBENCH_AGENT_MODE: {{ .mode | quote }}
   LLMBENCH_AGENT_HEALTH_EVERY: {{ .healthEvery | quote }}
+  LLMBENCH_AGENT_HEALTH_WINDOW: {{ .healthWindow | default "always" | quote }}
   LLMBENCH_AGENT_BENCHMARK: {{ .benchmark | quote }}
   {{- end }}
   {{- end }}
