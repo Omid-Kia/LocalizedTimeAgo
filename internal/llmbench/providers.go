@@ -3,6 +3,7 @@ package llmbench
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -45,7 +46,7 @@ func (p *Providers) Resolve(id string) (*Client, string, error) {
 }
 
 // ListModels returns qualified model IDs from every reachable, visible provider, plus one warning per
-// unreachable provider.
+// unreachable provider. Combos are left out: benchmarking them would only re-test the models inside them.
 func (p *Providers) ListModels(ctx context.Context) ([]string, []string) {
 	type res struct {
 		ids []string
@@ -63,7 +64,14 @@ func (p *Providers) ListModels(ctx context.Context) ([]string, []string) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ids, err := p.clients[name].ListModels(ctx)
+			infos, err := p.clients[name].ListModelInfo(ctx)
+			var ids []string
+			for _, m := range infos {
+				if m.OwnedBy != "combo" {
+					ids = append(ids, m.ID)
+				}
+			}
+			sort.Strings(ids)
 			out[i] = res{ids, err}
 		}()
 	}

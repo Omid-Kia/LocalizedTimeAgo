@@ -157,6 +157,9 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
 .combo li .acts button:hover { color: var(--ink); }
 .combo li .acts button:disabled { opacity: .35; cursor: default; }
 .cu-add { display: flex; gap: 8px; margin-top: 10px; }
+.castbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; font-size: 13px; color: var(--ink-2); }
+.castbar select { width: auto; min-width: 180px; }
+td.ck, th.ck { width: 28px; text-align: center !important; }
 .hidden { display: none !important; }
 @media (max-width: 860px) {
   .layout { grid-template-columns: 1fr; }
@@ -248,9 +251,10 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
     <div class="card">
       <h2>All results</h2><div class="sub">Averaged over successful runs. Click a header to sort.</div>
       <div style="overflow-x:auto"><table id="tbl"><thead><tr>
-        <th data-k="model">Model</th><th data-k="succ">OK</th><th data-k="ttft">First token (s)</th>
+        <th class="ck"></th><th data-k="model">Model</th><th data-k="succ">OK</th><th data-k="ttft">First token (s)</th>
         <th data-k="total">Total (s)</th><th data-k="tokens">Tokens</th><th data-k="tps" class="sorted">Tokens/s</th><th data-k="err">Status</th>
       </tr></thead><tbody></tbody></table></div>
+      <div class="castbar hidden" id="castS"></div>
     </div>
   </main>
 
@@ -270,6 +274,7 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
       <div class="sub">1–100 per model: quality, reliability, speed and token use combined. Parts are 0–100; higher is better.</div>
       <div style="overflow-x:auto"><table class="board" id="board"></table></div>
       <div class="empty" id="boardEmpty">No results yet.</div>
+      <div class="castbar hidden" id="castQ"></div>
       <details class="how"><summary>How the score is calculated</summary>
         <p>Overall is a <b>weighted geometric mean</b> of four parts, so one weak part pulls the total down hard: a fast model with wrong answers cannot score well.</p>
         <table>
@@ -449,6 +454,48 @@ const fmtDur = (ms) => { const s = Math.max(0, Math.round(ms / 1000)), h = Math.
 // eta estimates the time left from the pace since t0; it waits for a few results so the first slow answers don't mislead.
 const eta = (t0, done, total) => done >= 3 && total > done ? ` · ≈ ${fmtDur(((Date.now() - t0) / done) * (total - done))} left` : "";
 
+/* ---------- set results as a combo ---------- */
+// Models picked in the Quality or Speed results can be written straight into an agent combo (as its lineup)
+// or the custom combo. Only models served by the agent's provider can go into a 9router combo.
+S.cast = { quality: new Set(), speed: new Set() };
+S.castOrder = { quality: [], speed: [] };
+const castPrefix = () => S.agent?.enabled ? S.agent.config.provider + ":" : null;
+function castBox(kind, model) {
+  const p = castPrefix();
+  if (!p || !model.startsWith(p)) return "";
+  return `<input type="checkbox" class="castck" data-kind="${kind}" data-m="${esc(model)}" ${S.cast[kind].has(model) ? "checked" : ""} title="Pick for a combo">`;
+}
+function wireCast(kind) {
+  const tbl = kind === "quality" ? "#board" : "#tbl";
+  document.querySelectorAll(`${tbl} input.castck`).forEach((c) => c.onchange = () => {
+    c.checked ? S.cast[kind].add(c.dataset.m) : S.cast[kind].delete(c.dataset.m); renderCastBar(kind);
+  });
+  renderCastBar(kind);
+}
+function renderCastBar(kind) {
+  const bar = $(kind === "quality" ? "#castQ" : "#castS"), a = S.agent;
+  if (!a?.enabled || !castPrefix()) { bar.classList.add("hidden"); return; }
+  const targets = [...a.combos.map((c) => c.spec.name), ...(a.custom?.name ? [a.custom.name] : [])];
+  const def = kind === "quality" ? "snapp-quality" : "snapp-fast";
+  const prev = bar.querySelector("select")?.value;
+  const picked = S.castOrder[kind].filter((m) => S.cast[kind].has(m));
+  bar.classList.remove("hidden");
+  bar.innerHTML = `<span>${picked.length ? `<b>${picked.length}</b> picked, in table order` : "Tick models above to put them in a combo"}</span>
+    <select>${targets.map((t) => `<option ${t === (prev || (targets.includes(def) ? def : targets[0])) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
+    <button class="btn small" ${picked.length ? "" : "disabled"}>Set as combo</button>
+    ${picked.length ? `<button class="btn small ghost" data-clear>Clear</button>` : ""}`;
+  bar.querySelector("button.btn:not(.ghost)").onclick = async () => {
+    const combo = bar.querySelector("select").value, models = picked.map((m) => m.slice(castPrefix().length));
+    const src = kind === "quality" ? `Quality run ${$("#qhist").value || "on screen"}` : `Speed run ${$("#hist").value || "on screen"}`;
+    if (!confirm(`Set "${combo}" in 9router to these ${models.length} models, in this order?\n\n${models.map((m, i) => `${i + 1}. ${m}`).join("\n")}\n\nAgent combos keep them as their lineup; health checks still swap out models that go down.`)) return;
+    try { await apiPost("/agent/cast", { combo, models, source: src }); S.cast[kind].clear(); alert(`"${combo}" updated.`); }
+    catch (e) { alert(e.message); }
+    kind === "quality" ? renderQuality() : renderSpeed();
+  };
+  const clr = bar.querySelector("[data-clear]");
+  if (clr) clr.onclick = () => { S.cast[kind].clear(); kind === "quality" ? renderQuality() : renderSpeed(); };
+}
+
 /* ---------- speed ---------- */
 const METRICS = {
   tps: { title: "Throughput by model", sub: "Output tokens ÷ total time. Higher is better.", fmt: (v) => v.toFixed(1), better: "high" },
@@ -471,12 +518,14 @@ function renderSpeed() {
   document.querySelectorAll("#tbl th").forEach((th) => { th.classList.toggle("sorted", th.dataset.k === sp.sortK); th.classList.toggle("asc", th.dataset.k === sp.sortK && sp.sortAsc); });
   const k = sp.sortK, dir = sp.sortAsc ? 1 : -1;
   const sorted = [...sp.results].sort((a, b) => { if (a.ok !== b.ok) return a.ok ? -1 : 1; const x = a[k] ?? "", y = b[k] ?? ""; return (typeof x === "string" ? x.localeCompare(y) : x - y) * dir; });
+  S.castOrder.speed = sorted.filter((r) => r.ok).map((r) => r.model);
   $("#tbl tbody").innerHTML = sorted.map((r) => r.ok ? `
-    <tr><td>${esc(r.model)}</td><td>${r.succ}/${r.runs}</td><td>${r.ttft.toFixed(2)}</td><td>${r.total.toFixed(2)}</td>
+    <tr><td class="ck">${castBox("speed", r.model)}</td><td>${esc(r.model)}</td><td>${r.succ}/${r.runs}</td><td>${r.ttft.toFixed(2)}</td><td>${r.total.toFixed(2)}</td>
     <td>${Math.round(r.tokens)}</td><td>${r.tps.toFixed(1)}</td>
     <td><span class="badge"><span class="dot" style="background:var(${r.succ === r.runs ? "--good" : "--warn"})"></span>${r.succ === r.runs ? "✓ OK" : "⚠ Partial"}</span></td></tr>` : `
-    <tr><td>${esc(r.model)}</td><td>0/${r.runs}</td><td>–</td><td>–</td><td>–</td><td>–</td>
+    <tr><td class="ck"></td><td>${esc(r.model)}</td><td>0/${r.runs}</td><td>–</td><td>–</td><td>–</td><td>–</td>
     <td><span class="badge"><span class="dot" style="background:var(--crit)"></span>✕ Failed</span><div class="err">${esc(r.err)}</div></td></tr>`).join("");
+  wireCast("speed");
 }
 function startSpeed() {
   const sp = S.sp; sp.results = []; renderSpeed();
@@ -580,10 +629,11 @@ function aggregate() {
 }
 function renderBoard(all) {
   const qa = S.qa, list = [...all].sort((a, b) => (b.overall ?? 0) - (a.overall ?? 0));
+  S.castOrder.quality = list.map((a) => a.model);
   const f = (v) => v == null ? "–" : Math.round(v);
   $("#boardEmpty").style.display = list.length ? "none" : "block";
-  $("#board").innerHTML = !list.length ? "" : `<thead><tr><th>#</th><th class="bm">Model</th><th>Overall</th><th>Quality</th><th>Reliability</th><th>Speed</th><th>Token use</th><th>Tokens/answer</th><th>Time/answer</th><th>API errors</th><th>Spread</th></tr></thead><tbody>` +
-    list.map((a, i) => `<tr class="${a.model === qa.judge ? "ref" : ""}" data-i="${i}"><td>${i + 1}</td><td class="bm" title="${esc(a.model)}">${esc(a.model)}${a.model === qa.judge ? " ★" : ""}</td>
+  $("#board").innerHTML = !list.length ? "" : `<thead><tr><th class="ck"></th><th>#</th><th class="bm">Model</th><th>Overall</th><th>Quality</th><th>Reliability</th><th>Speed</th><th>Token use</th><th>Tokens/answer</th><th>Time/answer</th><th>API errors</th><th>Spread</th></tr></thead><tbody>` +
+    list.map((a, i) => `<tr class="${a.model === qa.judge ? "ref" : ""}" data-i="${i}"><td class="ck">${castBox("quality", a.model)}</td><td>${i + 1}</td><td class="bm" title="${esc(a.model)}">${esc(a.model)}${a.model === qa.judge ? " ★" : ""}</td>
       <td class="ov"><span class="ovbar"><span style="width:${a.overall ?? 0}%"></span></span><b>${a.overall ?? "–"}</b></td>
       <td>${f(a.parts.q)}</td><td>${f(a.parts.r)}</td><td>${f(a.parts.s)}</td><td>${f(a.parts.t)}</td>
       <td>${a.tokAvg == null ? "–" : Math.round(a.tokAvg)}</td><td>${a.secMed == null ? "–" : a.secMed.toFixed(1) + "s"}</td>
@@ -597,6 +647,7 @@ function renderBoard(all) {
       (a.tests != null ? row("Hidden tests", `${a.tp}/${a.tt}`) : ""));
     tr.onmouseleave = hideTip;
   });
+  wireCast("quality");
 }
 function renderQuality() {
   const qa = S.qa, { rows, all, ref } = aggregate();
@@ -916,7 +967,7 @@ $("#tAll").onclick = () => { S.qa.tasks.forEach((t) => S.qa.selTasks.add(t.id));
 $("#tNone").onclick = () => { S.qa.selTasks.clear(); store.set("bench.tasks", "[]"); renderTasks(); };
 document.querySelectorAll("#metric button").forEach((b) => b.onclick = () => { document.querySelectorAll("#metric button").forEach((x) => x.classList.toggle("on", x === b)); S.sp.metric = b.dataset.m; renderSpeed(); });
 document.querySelectorAll("#qmetric button").forEach((b) => b.onclick = () => { document.querySelectorAll("#qmetric button").forEach((x) => x.classList.toggle("on", x === b)); S.qa.metric = b.dataset.m; renderQuality(); });
-document.querySelectorAll("#tbl th").forEach((th) => th.onclick = () => {
+document.querySelectorAll("#tbl th[data-k]").forEach((th) => th.onclick = () => {
   const sp = S.sp; if (sp.sortK === th.dataset.k) sp.sortAsc = !sp.sortAsc; else { sp.sortK = th.dataset.k; sp.sortAsc = ["model", "ttft", "total"].includes(th.dataset.k); } renderSpeed(); });
 addEventListener("resize", () => { if (S.view === "quality") renderScatter(aggregate().rows); });
 
@@ -931,7 +982,8 @@ addEventListener("resize", () => { if (S.view === "quality") renderScatter(aggre
     let st = null; try { st = JSON.parse(store.get("bench.tasks")); } catch {}
     (Array.isArray(st) ? st : qt.tasks.map((t) => t.id)).forEach((id) => qt.tasks.some((t) => t.id === id) && S.qa.selTasks.add(id));
     renderModels(); renderTasks();
-    await Promise.all([loadSpeedHistory(), loadQualityHistory(), loadSpeedLatest()]);
+    await Promise.all([loadSpeedHistory(), loadQualityHistory(), loadSpeedLatest(),
+      api("/agent").then((r) => r.json()).then((a) => { S.agent = a; }).catch(() => {})]);
     const h = location.hash.slice(1);
     if (h === "agent" || h === "quality" || h === "speed") setView(h);
     else if (h.startsWith("q-")) { setView("quality"); openQualityRun(h.slice(2)); }

@@ -764,6 +764,45 @@ func (a *Agent) SetCustom(ctx context.Context, models []string) error {
 	if a.cfg.Custom == "" {
 		return errors.New("custom combo is disabled (LLMBENCH_AGENT_CUSTOM_COMBO)")
 	}
+	if err := a.validateModels(ctx, models); err != nil {
+		return err
+	}
+	return a.write(ctx, Proposal{Combo: a.cfg.Custom, At: time.Now(), Reason: "custom combo edited", To: models}, "user")
+}
+
+// Cast sets a combo straight from benchmark results the user picked. For an agent combo the models become its
+// lineup, so health swaps keep protecting it; the custom combo is written as is.
+func (a *Agent) Cast(ctx context.Context, combo string, models []string, source string) error {
+	reason := "set from " + source
+	if combo != "" && combo == a.cfg.Custom {
+		if err := a.validateModels(ctx, models); err != nil {
+			return err
+		}
+		return a.write(ctx, Proposal{Combo: combo, At: time.Now(), Reason: reason, To: models}, "user")
+	}
+	var spec *ComboSpec
+	for i := range a.cfg.Combos {
+		if a.cfg.Combos[i].Name == combo {
+			spec = &a.cfg.Combos[i]
+		}
+	}
+	if spec == nil {
+		return fmt.Errorf("unknown combo %q", combo)
+	}
+	if err := a.validateModels(ctx, models); err != nil {
+		return err
+	}
+	var r Ranking
+	var h HealthReport
+	a.load(ctx, "ranking", &r)
+	a.load(ctx, "health", &h)
+	a.save(ctx, "lineup:"+combo, models)
+	a.clear(ctx, "proposal:"+combo)
+	return a.write(ctx, Proposal{Combo: combo, At: time.Now(), Reason: reason, To: a.HealthAdjust(*spec, models, r, h)}, "user")
+}
+
+// validateModels checks a user-picked model list against what the agent provider offers.
+func (a *Agent) validateModels(ctx context.Context, models []string) error {
 	if len(models) == 0 || len(models) > maxCustomModels {
 		return fmt.Errorf("pick between 1 and %d models", maxCustomModels)
 	}
@@ -789,7 +828,7 @@ func (a *Agent) SetCustom(ctx context.Context, models []string) error {
 		}
 		seen[m] = true
 	}
-	return a.write(ctx, Proposal{Combo: a.cfg.Custom, At: time.Now(), Reason: "custom combo edited", To: models}, "user")
+	return nil
 }
 
 // ApplyProposal adopts the pending proposal as the combo's lineup and writes it to 9router, health-adjusted.
