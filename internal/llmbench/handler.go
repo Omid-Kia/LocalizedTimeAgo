@@ -60,6 +60,9 @@ func New(ctx context.Context, cfg Config, db *gorm.DB) (*Handler, error) {
 	}
 	providers := NewProviders(cfg.Providers)
 	store := NewStore(db)
+	if err := store.MarkInterrupted(ctx); err != nil {
+		logrus.WithError(err).Warn("llmbench: could not mark interrupted runs")
+	}
 	runner := NewRunner(ctx, cfg.GoBin, cfg.WorkDir, testParallel)
 	if cfg.AuthOff {
 		logrus.Warn("llmbench: access token disabled (LLMBENCH_AUTH=off); anyone who can reach /bench can start runs")
@@ -279,30 +282,31 @@ func (h *Handler) speedRun(c echo.Context) error {
 	}
 	ctx, done := h.runContext(c, RunSpeed)
 	defer done()
+	settings := map[string]any{"at": time.Now().Format(time.DateTime), "runs": runs, "max_tokens": maxTokens, "prompt": prompt}
+	id, err := h.store.StartRun(ctx, RunSpeed, map[string]any{"count": 0, "runs": runs}, settings)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
 	sse := newSSE(c)
 	defer sse.close()
-	sse.emit("start", map[string]int{"total": len(models)})
-	var mu sync.Mutex
-	results := make([]SpeedResult, 0, len(models))
+	sse.emit("start", map[string]any{"total": len(models), "id": id})
+	var count atomic.Int32
 	pool(ctx, len(models), workers, func(i int) {
 		r := BenchSpeed(ctx, h.providers, models[i], runs, prompt, maxTokens)
 		if ctx.Err() != nil {
 			return
 		}
-		mu.Lock()
-		results = append(results, r)
-		mu.Unlock()
+		if err := h.store.AddResult(ctx, id, r); err != nil {
+			logrus.WithError(err).Error("llmbench: save speed result")
+		}
+		count.Add(1)
 		sse.emit("result", r)
 	})
-	cancelled := ctx.Err() != nil
-	data := map[string]any{"at": time.Now().Format(time.DateTime), "runs": runs, "max_tokens": maxTokens, "prompt": prompt,
-		"cancelled": cancelled, "results": results}
-	id, err := h.store.SaveRun(context.WithoutCancel(ctx), RunSpeed, map[string]any{"count": len(results), "runs": runs, "cancelled": cancelled}, data)
-	if err != nil {
-		logrus.WithError(err).Error("llmbench: save speed run")
-		sse.emit("warn", map[string]string{"message": err.Error()})
+	status := finalStatus(ctx)
+	if err := h.store.FinishRun(ctx, id, status, map[string]any{"count": count.Load(), "runs": runs}); err != nil {
+		logrus.WithError(err).Error("llmbench: finish speed run")
 	}
-	sse.emit("done", map[string]any{"id": id, "cancelled": cancelled})
+	sse.emit("done", map[string]any{"id": id, "cancelled": status == StatusCancelled})
 	return nil
 }
 
@@ -320,20 +324,42 @@ func (h *Handler) qualityRun(c echo.Context) error {
 	repeats := intParam(c, "repeats", 1, 1, maxRepeats)
 	ctx, done := h.runContext(c, RunQuality)
 	defer done()
+	tasks := h.engine.SelectTasks(taskIDs)
+	settings := map[string]any{"at": time.Now().Format(time.DateTime), "judge": h.cfg.Judge, "race": h.runner.Race(),
+		"repeats": repeats, "tasks": tasks}
+	summary := func(n int32) map[string]any {
+		return map[string]any{"models": len(models), "tasks": len(tasks), "repeats": repeats, "answers": n}
+	}
+	id, err := h.store.StartRun(ctx, RunQuality, summary(0), settings)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
 	sse := newSSE(c)
 	defer sse.close()
-	tasks, results := h.engine.Run(ctx, models, taskIDs, workers, repeats, sse.emit)
-	cancelled := ctx.Err() != nil
-	data := map[string]any{"at": time.Now().Format(time.DateTime), "judge": h.cfg.Judge, "race": h.runner.Race(),
-		"repeats": repeats, "cancelled": cancelled, "tasks": tasks, "results": results}
-	summary := map[string]any{"models": len(models), "tasks": len(tasks), "repeats": repeats, "cancelled": cancelled}
-	id, err := h.store.SaveRun(context.WithoutCancel(ctx), RunQuality, summary, data)
-	if err != nil {
-		logrus.WithError(err).Error("llmbench: save quality run")
-		sse.emit("warn", map[string]string{"message": err.Error()})
+	sse.emit("start", map[string]any{"id": id})
+	var count atomic.Int32
+	h.engine.Run(ctx, models, taskIDs, workers, repeats, nil, func(ev string, data any) {
+		if ev == "result" {
+			if err := h.store.AddResult(ctx, id, data); err != nil {
+				logrus.WithError(err).Error("llmbench: save quality result")
+			}
+			count.Add(1)
+		}
+		sse.emit(ev, data)
+	})
+	status := finalStatus(ctx)
+	if err := h.store.FinishRun(ctx, id, status, summary(count.Load())); err != nil {
+		logrus.WithError(err).Error("llmbench: finish quality run")
 	}
-	sse.emit("done", map[string]any{"id": id, "cancelled": cancelled})
+	sse.emit("done", map[string]any{"id": id, "cancelled": status == StatusCancelled})
 	return nil
+}
+
+func finalStatus(ctx context.Context) string {
+	if ctx.Err() != nil {
+		return StatusCancelled
+	}
+	return StatusDone
 }
 
 // sse writes server-sent events, keeping idle proxies alive with comment heartbeats.

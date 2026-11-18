@@ -31,6 +31,7 @@ type ModelScore struct {
 	Parts    ScoreParts `json:"parts"`
 	Avg      *float64   `json:"avg"`
 	PctOfRef *float64   `json:"pct"`
+	Tasks    int        `json:"tasks"`
 	Attempts int        `json:"attempts"`
 	Fails    int        `json:"fails"`
 	Spread   *float64   `json:"spread"`
@@ -77,7 +78,7 @@ func ScoreModels(results []QualityResult, reference string) []ModelScore {
 	out := make([]ModelScore, 0, len(models))
 	for _, m := range models {
 		a := by[m]
-		ms := ModelScore{Model: m, Attempts: a.attempts, Fails: a.fails}
+		ms := ModelScore{Model: m, Attempts: a.attempts, Fails: a.fails, Tasks: len(a.order)}
 		var means, sds []float64
 		for _, t := range a.order {
 			means = append(means, mean(a.tasks[t]))

@@ -194,7 +194,7 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
 
     <div class="ctl hidden" id="qualityCtl">
       <div>
-        <div class="links"><span style="font-size:12px;color:var(--ink-2)">Tasks</span>
+        <div class="links"><span style="font-size:12px;color:var(--ink-2)">Tasks <span id="taskSort" style="color:var(--ink-3)"></span></span>
           <button id="tAll" style="margin-left:auto">All</button><button id="tNone">None</button></div>
         <div class="list" id="tasks" style="max-height:26vh;margin-top:4px"></div>
       </div>
@@ -296,7 +296,7 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
       <div class="empty hidden" id="scatterEmpty">Run a speed benchmark for these models to fill this chart.</div>
     </div>
     <div class="card">
-      <h2>Per task</h2><div class="sub">Score 0–10 per answer. Click a cell to see the answer, test output and the judge's reasoning.</div>
+      <h2>Per task</h2><div class="sub">Score 0–10 per answer, tasks ordered by impact: how much they separate models in this run, most first. Click a cell to see the answer, test output and the judge's reasoning.</div>
       <div style="overflow-x:auto"><table class="heat" id="heat"></table></div>
       <div class="legend" id="heatLegend"></div>
     </div>
@@ -478,24 +478,43 @@ function startSpeed() {
   es.addEventListener("done", (e) => { const d = JSON.parse(e.data), id = d.id; finish(`${d.cancelled ? "Cancelled" : "Done"} · ${sp.results.length} models · saved as ${id}`); loadSpeedHistory().then(() => { $("#hist").value = id; }); loadSpeedLatest(); });
   es.onerror = () => finish(sp.results.length < sp.total ? "Connection lost — is server.py still running?" : null);
 }
+const STATUS_LABEL = { running: " · running", interrupted: " · interrupted (partial)", cancelled: " · cancelled (partial)" };
 async function loadSpeedHistory() {
   const h = await (await api("/history")).json();
-  $("#hist").innerHTML = `<option value="">—</option>` + h.map((x) => `<option value="${x.id}">${x.at} · ${x.count} models · ${x.runs} runs</option>`).join("");
+  $("#hist").innerHTML = `<option value="">—</option>` + h.map((x) => `<option value="${x.id}">${x.at} · ${x.count} models · ${x.runs} runs${STATUS_LABEL[x.status] || ""}</option>`).join("");
 }
 async function openSpeedRun(id) {
   const d = await (await api("/history/" + id)).json(); if (d.error) return;
   $("#hist").value = id; S.sp.results = d.results; $("#prog").style.width = "100%";
-  $("#stat").textContent = `Viewing saved run ${d.at} · ${d.runs} runs · max ${d.max_tokens} tokens`; $("#elapsed").textContent = ""; renderSpeed();
+  $("#stat").textContent = `Viewing saved run ${d.at} · ${d.runs} runs · max ${d.max_tokens} tokens${STATUS_LABEL[d.status] || ""}`; $("#elapsed").textContent = ""; renderSpeed();
 }
 async function loadSpeedLatest() { S.qa.speed = await (await api("/speed/latest")).json(); }
 
 /* ---------- quality ---------- */
 const bin = (s) => s == null ? 0 : s < 2 ? 1 : s < 4 ? 2 : s < 6 ? 3 : s < 8 ? 4 : 5;
+// taskImpact measures how much each task separates models in the results on screen: the spread (standard
+// deviation) of the candidate models' average scores on that task. Tasks every model aces score near 0.
+function taskImpact() {
+  const per = {};
+  for (const r of S.qa.results) {
+    if (r.model === S.qa.judge || !r.ok || r.score == null) continue;
+    ((per[r.task] ||= {})[r.model] ||= []).push(r.score);
+  }
+  const out = {};
+  for (const [task, models] of Object.entries(per)) {
+    const sd = stdev(Object.values(models).map(mean));
+    if (sd != null) out[task] = sd;
+  }
+  return out;
+}
+const byImpact = (tasks, imp) => [...tasks].sort((a, b) => (imp[b.id] ?? -1) - (imp[a.id] ?? -1) || a.id.localeCompare(b.id));
 function renderTasks() {
   const box = $("#tasks"); box.innerHTML = "";
-  S.qa.tasks.forEach((t) => {
-    const l = document.createElement("label"); l.className = "m"; l.title = t.title;
-    l.innerHTML = `<input type="checkbox" ${S.qa.selTasks.has(t.id) ? "checked" : ""}><span>${esc(t.id.slice(0, 2))} · ${esc(t.title)}</span><span class="kind">${t.kind === "judge" ? "judge" : "tests"}</span>`;
+  const imp = taskImpact(), has = Object.keys(imp).length > 0;
+  $("#taskSort").textContent = has ? "sorted by impact" : "";
+  byImpact(S.qa.tasks, imp).forEach((t) => {
+    const l = document.createElement("label"); l.className = "m"; l.title = t.title + (imp[t.id] != null ? ` — separates models by ±${imp[t.id].toFixed(1)} in this run` : "");
+    l.innerHTML = `<input type="checkbox" ${S.qa.selTasks.has(t.id) ? "checked" : ""}><span>${esc(t.id.slice(0, 2))} · ${esc(t.title)}</span><span class="kind">${imp[t.id] != null ? "±" + imp[t.id].toFixed(1) + " · " : ""}${t.kind === "judge" ? "judge" : "tests"}</span>`;
     l.querySelector("input").onchange = (e) => { e.target.checked ? S.qa.selTasks.add(t.id) : S.qa.selTasks.delete(t.id); store.set("bench.tasks", JSON.stringify([...S.qa.selTasks])); updateSel(); };
     box.appendChild(l);
   });
@@ -588,6 +607,7 @@ function renderQuality() {
     (r.tests != null ? row("Hidden tests", `${r.tp}/${r.tt}`) : "") + (r.javg != null ? row("Judge avg", r.javg.toFixed(2)) : "") +
     row("Tasks graded", r.n) + (r.fails ? row("Not graded (API error)", r.fails) : ""), refVal);
   renderBoard(all);
+  if (qa.tasks.length) renderTasks();
   renderScatter(rows);
   renderHeat(rows);
 }
@@ -627,7 +647,7 @@ function renderScatter(rows) {
   });
 }
 function renderHeat(rows) {
-  const qa = S.qa, tasks = qa.runTasks.length ? qa.runTasks : qa.tasks.filter((t) => qa.selTasks.has(t.id));
+  const qa = S.qa, imp = taskImpact(), tasks = byImpact(qa.runTasks.length ? qa.runTasks : qa.tasks.filter((t) => qa.selTasks.has(t.id)), imp);
   const cell = {}; qa.results.forEach((r) => (cell[r.model + "|" + r.task] ||= []).push(r));
   const okOf = (l) => l.filter((r) => r.ok && r.score != null);
   const ms = [...rows].sort((a, b) => b.avg - a.avg);
@@ -655,7 +675,8 @@ function renderHeat(rows) {
   });
   $("#heat").querySelectorAll("th[data-t]").forEach((th) => {
     const t = qa.tasks.find((x) => x.id === th.dataset.t);
-    th.onmousemove = (e) => tip(e, `<b>${esc(t.id)} · ${esc(t.title)}</b>${t.kind === "judge" ? "Graded by judge only" : "Hidden tests + judge"}`); th.onmouseleave = hideTip;
+    th.onmousemove = (e) => tip(e, `<b>${esc(t.id)} · ${esc(t.title)}</b>${t.kind === "judge" ? "Graded by judge only" : "Hidden tests + judge"}` +
+      row("Separates models by", imp[t.id] != null ? "±" + imp[t.id].toFixed(2) : "–")); th.onmouseleave = hideTip;
   });
   $("#heatLegend").innerHTML = ["0–2", "2–4", "4–6", "6–8", "8–10"].map((l, i) => `<span><span class="sw" style="background:var(--q${i + 1})"></span>${l}</span>`).join("") +
     `<span><span class="sw" style="background:repeating-linear-gradient(45deg,var(--surface-2) 0 3px,transparent 3px 6px);border:1px solid var(--border)"></span>failed / pending</span><span>★ reference model</span>`;
@@ -702,14 +723,14 @@ function startQuality() {
 }
 async function loadQualityHistory() {
   const h = await (await api("/quality/history")).json();
-  $("#qhist").innerHTML = `<option value="">—</option>` + h.map((x) => `<option value="${x.id}">${x.at} · ${x.models} models · ${x.tasks} tasks${x.repeats > 1 ? " · ×" + x.repeats : ""}${x.agent ? " · agent" : ""}${x.cancelled ? " · cancelled" : ""}</option>`).join("");
+  $("#qhist").innerHTML = `<option value="">—</option>` + h.map((x) => `<option value="${x.id}">${x.at} · ${x.models} models · ${x.tasks} tasks${x.repeats > 1 ? " · ×" + x.repeats : ""}${x.agent ? " · agent" : ""}${x.answers ? " · " + x.answers + " answers" : ""}${STATUS_LABEL[x.status] || ""}</option>`).join("");
 }
 async function openQualityRun(id) {
   const d = await (await api("/quality/history/" + id)).json(); if (d.error) return;
   const qa = S.qa; $("#qhist").value = id; qa.results = d.results; qa.total = d.results.length; qa.sel = null;
   qa.runTasks = d.tasks.map((t) => qa.tasks.find((x) => x.id === t.id) || t);
   $("#detail").classList.add("hidden"); $("#qprog").style.width = "100%";
-  $("#qstat").textContent = `Viewing saved run ${d.at} · judge ${d.judge}` + (d.repeats > 1 ? ` · ${d.repeats} repeats per task` : "") + (d.cancelled ? " · cancelled, partial results" : ""); $("#qelapsed").textContent = ""; renderQuality();
+  $("#qstat").textContent = `Viewing saved run ${d.at} · judge ${d.judge}` + (d.repeats > 1 ? ` · ${d.repeats} repeats per task` : "") + (STATUS_LABEL[d.status] || ""); $("#qelapsed").textContent = ""; renderQuality();
 }
 
 /* ---------- agent ---------- */
@@ -778,13 +799,17 @@ function renderAgent(a) {
   });
 
   $("#agRankEmpty").style.display = ranked.length ? "none" : "block";
+  $("#agRankSub").textContent = (a.ranking?.partial ? `Partial: built from the ${a.ranking.answers} answers graded before the benchmark stopped; models need 3+ graded tasks to be ranked. ` : "From the last benchmark. ") +
+    "Opus is the judge, so it is not ranked; combos with pinning put it first while healthy.";
+  $("#agBench").textContent = a.resumable ? "Resume benchmark" : "Run benchmark now";
   $("#agOpenRun").classList.toggle("hidden", !a.ranking?.runId);
   const inCombo = (m) => a.combos.filter((c) => (c.current || []).includes(m)).map((c) => c.spec.name), f = (v) => v == null ? "–" : Math.round(v);
-  $("#agRank").innerHTML = !ranked.length ? "" : `<thead><tr><th>#</th><th class="bm">Model</th><th>Overall</th><th>Quality</th><th>Reliability</th><th>Speed</th><th>Token use</th><th>Health</th></tr></thead><tbody>` +
+  $("#agRank").innerHTML = !ranked.length ? "" : `<thead><tr><th>#</th><th class="bm">Model</th><th>Overall</th><th>Quality</th><th>Reliability</th><th>Speed</th><th>Token use</th><th>Tasks</th><th>Health</th></tr></thead><tbody>` +
     ranked.map((s, i) => { const m = s.model.startsWith(prefix) ? s.model.slice(prefix.length) : s.model, h = hmap[m];
       return `<tr><td>${i + 1}</td><td class="bm" title="${esc(m)}">${esc(m)}${inCombo(m).map((n) => ` <span class="pill">${esc(n)}</span>`).join("")}</td>
         <td class="ov"><span class="ovbar"><span style="width:${s.overall}%"></span></span><b>${s.overall}</b></td>
         <td>${f(s.parts.q)}</td><td>${f(s.parts.r)}</td><td>${f(s.parts.s)}</td><td>${f(s.parts.t)}</td>
+        <td>${s.tasks ?? "–"}${a.ranking.totalTasks ? "/" + a.ranking.totalTasks : ""}</td>
         <td><span class="badge"><span class="dot" style="background:var(${h ? (h.ok ? "--good" : "--crit") : "--ink-3"})"></span>${h ? (h.ok ? "✓" : "✕") : "?"}</span></td></tr>`; }).join("") + "</tbody>";
 
   const hs = [...health].sort((x, y) => (x.ok - y.ok) || x.model.localeCompare(y.model));

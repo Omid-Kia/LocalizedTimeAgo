@@ -87,10 +87,18 @@ func (e *Engine) TryLock() bool { return e.busy.CompareAndSwap(false, true) }
 // Unlock releases the engine.
 func (e *Engine) Unlock() { e.busy.Store(false) }
 
-// Run grades every model on every selected task repeats times and reports progress through emit.
+// Run grades every model on every selected task repeats times and reports progress through emit; every
+// result is passed to emit as soon as it is graded. Answers already graded in done are skipped, so a stopped run
+// can be resumed. It returns the tasks that had a reference answer and the newly graded results.
 // The judge model answers each task once, because its answer is the cached reference.
-func (e *Engine) Run(ctx context.Context, models, taskIDs []string, workers, repeats int, emit func(string, any)) ([]Task, []QualityResult) {
-	tasks := e.selectTasks(taskIDs)
+func (e *Engine) Run(ctx context.Context, models, taskIDs []string, workers, repeats int, done []QualityResult, emit func(string, any)) ([]Task, []QualityResult) {
+	tasks := e.SelectTasks(taskIDs)
+	graded := map[string]bool{}
+	for _, r := range done {
+		if r.OK && r.Score != nil {
+			graded[fmt.Sprintf("%s|%s|%d", r.Model, r.Task, r.Rep)] = true
+		}
+	}
 	emit("phase", map[string]any{"phase": "reference", "total": len(tasks)})
 	refs := make([]*Reference, len(tasks))
 	pool(ctx, len(tasks), workers, func(i int) {
@@ -123,7 +131,9 @@ func (e *Engine) Run(ctx context.Context, models, taskIDs []string, workers, rep
 				n = 1
 			}
 			for rep := 0; rep < n; rep++ {
-				cells = append(cells, cell{m, t, rep})
+				if !graded[fmt.Sprintf("%s|%s|%d", m, t.ID, rep)] {
+					cells = append(cells, cell{m, t, rep})
+				}
 			}
 		}
 	}
@@ -145,7 +155,8 @@ func (e *Engine) Run(ctx context.Context, models, taskIDs []string, workers, rep
 	return ready, results
 }
 
-func (e *Engine) selectTasks(ids []string) []Task {
+// SelectTasks returns the tasks with the given IDs, or all tasks when ids is empty.
+func (e *Engine) SelectTasks(ids []string) []Task {
 	if len(ids) == 0 {
 		return e.tasks
 	}
