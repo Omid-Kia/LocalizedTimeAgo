@@ -41,7 +41,6 @@ const (
 	defaultPinned     = "snapp/anthropic/claude-opus-5.5"
 	defaultMinQuality = 85.0
 	resumeWindow      = 24 * time.Hour
-	minTasksRanked    = 3
 )
 
 // ComboSpec describes one 9router combo the agent maintains and how its models are chosen.
@@ -226,8 +225,8 @@ type HealthReport struct {
 	Results []HealthResult `json:"results"`
 }
 
-// Ranking is the outcome of the latest benchmark, complete or not. Partial rankings only include models graded
-// on at least minTasksRanked tasks.
+// Ranking is the outcome of the latest benchmark, complete or not. Models graded on fewer tasks than the score
+// formula's MinTasksRanked are left out.
 type Ranking struct {
 	At         time.Time    `json:"at"`
 	RunID      string       `json:"runId"`
@@ -546,13 +545,9 @@ func (a *Agent) benchmark(ctx context.Context) error {
 		a.clear(ctx, "benchRun")
 	}
 
-	need := min(minTasksRanked, len(tasks))
-	var scores []ModelScore
-	for _, sc := range ScoreModels(all, a.judge) {
-		if sc.Model != a.judge && sc.Tasks >= need {
-			scores = append(scores, sc)
-		}
-	}
+	cfg := a.store.Scoring(ctx)
+	need := min(cfg.MinTasksRanked, len(tasks))
+	scores := a.rank(all, need, cfg)
 	if len(scores) == 0 {
 		if status != StatusDone {
 			return fmt.Errorf("stopped before any model was graded on %d tasks; resume to continue", need)
@@ -572,6 +567,38 @@ func (a *Agent) benchmark(ctx context.Context) error {
 		return fmt.Errorf("stopped after %d answers; ranking updated from them, run it again to resume", len(all))
 	}
 	return nil
+}
+
+func (a *Agent) rank(results []QualityResult, need int, cfg ScoringConfig) []ModelScore {
+	var scores []ModelScore
+	for _, sc := range ScoreModels(results, a.judge, cfg) {
+		if sc.Model != a.judge && sc.Tasks >= need {
+			scores = append(scores, sc)
+		}
+	}
+	return scores
+}
+
+// Rescore re-ranks the latest benchmark with the saved score formula and updates the combos to match.
+func (a *Agent) Rescore(ctx context.Context) error {
+	var r Ranking
+	if !a.load(ctx, "ranking", &r) || r.RunID == "" {
+		return nil
+	}
+	results, err := a.store.QualityResults(ctx, r.RunID)
+	if err != nil {
+		return err
+	}
+	cfg := a.store.Scoring(ctx)
+	need := cfg.MinTasksRanked
+	if r.TotalTasks > 0 {
+		need = min(need, r.TotalTasks)
+	}
+	if scores := a.rank(results, need, cfg); len(scores) > 0 {
+		r.Scores = scores
+		a.save(ctx, "ranking", r)
+	}
+	return a.reconcile(ctx, "score formula changed")
 }
 
 // Rank orders ranked models for a combo spec. Speed-ranked combos only admit models whose quality part reaches

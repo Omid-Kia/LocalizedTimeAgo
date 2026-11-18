@@ -121,12 +121,36 @@ func (h *Handler) Register(e *echo.Echo) {
 	g.GET("/quality/history", h.history(RunQuality))
 	g.GET("/quality/history/:id", h.runData(RunQuality))
 	g.GET("/quality/run", h.qualityRun)
+	g.GET("/scoring", h.scoringGet)
+	g.PUT("/scoring", h.scoringPut)
 	g.GET("/agent", h.agentStatus)
 	g.POST("/agent/run/:job", h.agentRun)
 	g.POST("/agent/apply", h.agentApply)
 	g.POST("/agent/mode", h.agentMode)
 	g.POST("/agent/custom", h.agentCustom)
 	g.POST("/agent/cast", h.agentCast)
+}
+
+func (h *Handler) scoringGet(c echo.Context) error {
+	return c.JSON(http.StatusOK, map[string]any{"config": h.store.Scoring(c.Request().Context()), "defaults": DefaultScoring()})
+}
+
+func (h *Handler) scoringPut(c echo.Context) error {
+	var cfg ScoringConfig
+	if err := c.Bind(&cfg); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid body"})
+	}
+	ctx := c.Request().Context()
+	if err := h.store.SaveScoring(ctx, cfg); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+	}
+	out := map[string]any{"config": cfg}
+	if h.agent != nil {
+		if err := h.agent.Rescore(context.WithoutCancel(ctx)); err != nil {
+			out["warning"] = "saved, but re-ranking the agent's benchmark failed: " + err.Error()
+		}
+	}
+	return c.JSON(http.StatusOK, out)
 }
 
 func (h *Handler) agentStatus(c echo.Context) error {

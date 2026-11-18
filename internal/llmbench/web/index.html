@@ -136,6 +136,13 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
 .how { font-size: 13px; color: var(--ink-2); margin-top: 12px; }
 .how p { margin: 6px 0; } .how code { font: 12px ui-monospace, Menlo, monospace; background: var(--surface-2); padding: 1px 4px; border-radius: 4px; }
 .how table { width: auto; margin: 6px 0; } .how td, .how th { text-align: left; white-space: normal; padding: 4px 10px 4px 0; border: 0; }
+.wrow { display: grid; grid-template-columns: 110px 1fr 64px 52px; gap: 10px; align-items: center; padding: 6px 0; font-size: 13px; }
+.wrow input[type=range] { width: 100%; accent-color: var(--accent); }
+.wrow .share { color: var(--ink-3); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.wrow.changed > span:first-child::after { content: " •"; color: var(--accent); }
+.prm { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
+.prm .ex { font-size: 12px; color: var(--ink-3); margin-top: 4px; font-variant-numeric: tabular-nums; }
+.delta-up { color: var(--accent); } .delta-down { color: var(--ink-3); }
 .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
 .combo { list-style: none; margin: 8px 0 0; padding: 0; counter-reset: c; }
 .combo li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
@@ -173,7 +180,7 @@ td.ck, th.ck { width: 28px; text-align: center !important; }
 <body>
 <header>
   <h1>LLM Bench</h1>
-  <div class="tabs" id="tabs"><button data-v="speed" class="on">Speed</button><button data-v="quality">Quality</button><button data-v="agent">Agent</button></div>
+  <div class="tabs" id="tabs"><button data-v="speed" class="on">Speed</button><button data-v="quality">Quality</button><button data-v="agent">Agent</button><button data-v="scoring">Scoring</button></div>
   <span class="meta" id="base">connecting…</span>
 </header>
 <div class="layout">
@@ -215,6 +222,14 @@ td.ck, th.ck { width: 28px; text-align: center !important; }
       <button class="btn" id="qrun" disabled>Run quality benchmark</button>
       <button class="btn ghost hidden" id="qcancel">Cancel run</button>
       <label class="f">Past quality runs<select id="qhist"><option value="">—</option></select></label>
+    </div>
+    <div class="ctl hidden" id="scoringCtl">
+      <div class="note" id="scMeta">Loading score formula…</div>
+      <button class="btn" id="scSave" disabled>Save formula</button>
+      <button class="btn ghost" id="scUndo" disabled>Discard changes</button>
+      <button class="btn ghost" id="scDefault">Reset to defaults</button>
+      <div class="note">Saving applies the formula everywhere: the Quality leaderboard (past runs included, since each answer is re-scored from its tests and judge verdict) and the agent, which re-ranks its last benchmark and updates its combo proposals right away.</div>
+      <label class="f">Preview on run<select id="scRun"><option value="">Sample models</option></select></label>
     </div>
     <div class="ctl hidden" id="agentCtl">
       <div class="note" id="agMeta">Loading agent…</div>
@@ -275,17 +290,7 @@ td.ck, th.ck { width: 28px; text-align: center !important; }
       <div style="overflow-x:auto"><table class="board" id="board"></table></div>
       <div class="empty" id="boardEmpty">No results yet.</div>
       <div class="castbar hidden" id="castQ"></div>
-      <details class="how"><summary>How the score is calculated</summary>
-        <p>Overall is a <b>weighted geometric mean</b> of four parts, so one weak part pulls the total down hard: a fast model with wrong answers cannot score well.</p>
-        <table>
-          <tr><th>Part</th><th>Weight</th><th>0–100 from</th></tr>
-          <tr><td>Quality</td><td>50%</td><td>average task score as % of Opus 5.5's (capped at 100); without the baseline, average score × 10. Code tasks: 60% hidden tests + 40% judge.</td></tr>
-          <tr><td>Reliability</td><td>20%</td><td>share of answers without an API error × consistency. Consistency = 1 − (average spread of a task's scores across repeats ÷ 5); needs repeats ≥ 2, otherwise 1.</td></tr>
-          <tr><td>Speed</td><td>15%</td><td><code>100 × 20 / (20 + median seconds per answer)</code>: 5s → 80, 20s → 50, 60s → 25.</td></tr>
-          <tr><td>Token use</td><td>15%</td><td><code>100 × 1000 / (1000 + average output tokens per answer)</code>: 250 → 80, 1,000 → 50, 3,000 → 25. Stands in for cost until per-model prices are known.</td></tr>
-        </table>
-        <p><code>overall = exp(0.5·ln Q + 0.2·ln R + 0.15·ln S + 0.15·ln T)</code>, rounded and clamped to 1–100. Speed and token use are absolute, so a model's score does not depend on which other models are in the run. Quality is relative to Opus in the same run.</p>
-      </details>
+      <details class="how"><summary>How the score is calculated</summary><div id="qHow"></div><p><a href="#scoring" id="qHowEdit">Change the formula</a></p></details>
     </div>
     <div class="card">
       <div class="chead">
@@ -311,6 +316,32 @@ td.ck, th.ck { width: 28px; text-align: center !important; }
       <div class="legend" id="heatLegend"></div>
     </div>
     <div class="card detail hidden" id="detail"></div>
+  </main>
+
+  <main id="scoringView" class="hidden">
+    <div class="card">
+      <div class="chead"><div><h2>Weights</h2><div class="sub">How much each part counts. Only the ratios matter; the share column shows each part's real weight. 0 drops a part entirely.</div></div></div>
+      <div id="scW"></div>
+    </div>
+    <div class="card">
+      <h2>Parts</h2>
+      <div class="sub">How raw measurements turn into 0–100 parts. Examples update as you type.</div>
+      <div class="prm">
+        <label class="f">Speed half-point (seconds per answer that scores 50)<input type="number" id="scSpeed" min="1" max="600" step="1"><div class="ex" id="scSpeedEx"></div></label>
+        <label class="f">Token half-point (output tokens per answer that scores 50)<input type="number" id="scTok" min="10" max="50000" step="50"><div class="ex" id="scTokEx"></div></label>
+        <label class="f">Hidden tests' share of a code task (%; the judge gets the rest)<input type="number" id="scTest" min="0" max="100" step="5"><div class="ex" id="scTestEx"></div></label>
+        <label class="f">Score spread that drops consistency to 0 (across repeats, 0–10 scale)<input type="number" id="scSpread" min="0.5" max="10" step="0.5"><div class="ex" id="scSpreadEx"></div></label>
+        <label class="f">Minimum graded tasks for the agent to rank a model<input type="number" id="scMin" min="1" max="50" step="1"><div class="ex">Models with fewer graded tasks stay out of the agent's ranking and combos.</div></label>
+      </div>
+    </div>
+    <div class="card">
+      <div class="chead"><div><h2 id="scPrevTitle">Preview</h2><div class="sub" id="scPrevSub"></div></div></div>
+      <div style="overflow-x:auto"><table class="board" id="scPrev"></table></div>
+    </div>
+    <div class="card">
+      <h2>Formula</h2>
+      <div class="how" id="scHow"></div>
+    </div>
   </main>
 
   <main id="agentView" class="hidden">
@@ -374,6 +405,13 @@ async function apiPost(path, body) {
   if (!r.ok) throw new Error(d.error || r.statusText);
   return d;
 }
+async function apiPut(path, body) {
+  const r = await fetch(API + path, { method: "PUT", headers: { "X-Bench-Token": token(), "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  if (r.status === 401) { askToken("Access token was rejected. Enter it again:"); return apiPut(path, body); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || r.statusText);
+  return d;
+}
 async function api(path, retry = true) {
   const r = await fetch(API + path, { headers: { "X-Bench-Token": token() } });
   if (r.status === 401 && retry) { askToken("Access token was rejected. Enter it again:"); return api(path, false); }
@@ -394,9 +432,12 @@ function setView(v) {
   $("#speedView").classList.toggle("hidden", v !== "speed"); $("#speedCtl").classList.toggle("hidden", v !== "speed");
   $("#qualityView").classList.toggle("hidden", v !== "quality"); $("#qualityCtl").classList.toggle("hidden", v !== "quality");
   $("#agentView").classList.toggle("hidden", v !== "agent"); $("#agentCtl").classList.toggle("hidden", v !== "agent");
-  document.querySelector(".layout aside > .f").classList.toggle("hidden", v === "agent");
-  document.querySelector(".layout aside > .links").classList.toggle("hidden", v === "agent");
-  $("#models").classList.toggle("hidden", v === "agent");
+  $("#scoringView").classList.toggle("hidden", v !== "scoring"); $("#scoringCtl").classList.toggle("hidden", v !== "scoring");
+  const noModels = v === "agent" || v === "scoring";
+  document.querySelector(".layout aside > .f").classList.toggle("hidden", noModels);
+  document.querySelector(".layout aside > .links").classList.toggle("hidden", noModels);
+  $("#models").classList.toggle("hidden", noModels);
+  if (v === "scoring") renderScoring();
   if (v === "quality") renderQuality();
   if (v === "agent") loadAgent();
 }
@@ -584,23 +625,40 @@ function renderTasks() {
   });
   updateSel();
 }
-const SCORE = { w: { q: 0.5, r: 0.2, s: 0.15, t: 0.15 }, speedHalf: 20, tokenHalf: 1000 };
+// SCORE mirrors the server's ScoringConfig (score.go); fromServer/toServer convert between the two shapes.
+const fromServer = (c) => ({ w: { q: c.weightQuality, r: c.weightReliability, s: c.weightSpeed, t: c.weightTokens },
+  speedHalf: c.speedHalfSecs, tokenHalf: c.tokenHalf, testShare: c.codeTestWeight, spread: c.spreadForZero, minTasks: c.minTasksRanked });
+const toServer = (c) => ({ weightQuality: c.w.q, weightReliability: c.w.r, weightSpeed: c.w.s, weightTokens: c.w.t,
+  speedHalfSecs: c.speedHalf, tokenHalf: c.tokenHalf, codeTestWeight: c.testShare, spreadForZero: c.spread, minTasksRanked: c.minTasks });
+const DEFAULT_SCORE = { w: { q: 0.5, r: 0.2, s: 0.15, t: 0.15 }, speedHalf: 20, tokenHalf: 1000, testShare: 0.6, spread: 5, minTasks: 3 };
+let SCORE = structuredClone(DEFAULT_SCORE);
+const speedPart = (sec, c = SCORE) => (100 * c.speedHalf) / (c.speedHalf + sec);
+const tokenPart = (n, c = SCORE) => (100 * c.tokenHalf) / (c.tokenHalf + n);
+// resultScore re-scores one answer from its hidden tests and judge verdict, like ScoringConfig.ResultScore.
+function resultScore(r, c = SCORE) {
+  if (!r.ok) return null;
+  const js = r.judge?.score ?? null;
+  if (!r.tests || !r.tests.total) return js ?? r.score ?? null;
+  const ts = (10 * r.tests.passed) / r.tests.total;
+  return js == null ? ts : c.testShare * ts + (1 - c.testShare) * js;
+}
 const mean = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
 const median = (a) => { if (!a.length) return null; const v = [...a].sort((x, y) => x - y), m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
 const stdev = (a) => { if (a.length < 2) return null; const m = mean(a); return Math.sqrt(a.reduce((acc, x) => acc + (x - m) ** 2, 0) / (a.length - 1)); };
-function overallScore(p) {
+function overallScore(p, c = SCORE) {
   let ws = 0, acc = 0;
-  for (const k of ["q", "r", "s", "t"]) { if (p[k] == null) continue; ws += SCORE.w[k]; acc += SCORE.w[k] * Math.log(Math.max(p[k], 1)); }
+  for (const k of ["q", "r", "s", "t"]) { if (p[k] == null || !c.w[k]) continue; ws += c.w[k]; acc += c.w[k] * Math.log(Math.max(p[k], 1)); }
   return ws ? Math.min(100, Math.max(1, Math.round(Math.exp(acc / ws)))) : null;
 }
 // aggregate groups results per model: task scores are averaged over repeats first, so repeats never bias the mean.
-function aggregate() {
+function aggregate(results = S.qa.results, c = SCORE) {
   const by = {};
-  for (const r of S.qa.results) {
+  for (const r of results) {
     const a = (by[r.model] ||= { model: r.model, attempts: 0, fails: 0, tasks: {}, tokens: [], secs: [], tp: 0, tt: 0, js: 0, jn: 0 });
     a.attempts++;
-    if (!r.ok || r.score == null) { a.fails++; continue; }
-    (a.tasks[r.task] ||= []).push(r.score);
+    const sc = resultScore(r, c);
+    if (sc == null) { a.fails++; continue; }
+    (a.tasks[r.task] ||= []).push(sc);
     if (r.tokens) a.tokens.push(r.tokens);
     if (r.secs) a.secs.push(r.secs);
     if (r.tests) { a.tp += r.tests.passed; a.tt += r.tests.total; }
@@ -615,15 +673,15 @@ function aggregate() {
   const ref = all.find((a) => a.model === S.qa.judge && a.avg != null);
   for (const a of all) {
     a.pct = ref && ref.avg > 0 && a.avg != null ? (a.avg / ref.avg) * 100 : null;
-    const consistency = a.sd == null ? 1 : Math.max(0, 1 - a.sd / 5);
+    const consistency = a.sd == null ? 1 : Math.max(0, 1 - a.sd / c.spread);
     a.consistency = a.sd == null ? null : consistency;
     a.parts = {
       q: a.avg == null ? 0 : a.pct != null ? Math.min(100, a.pct) : a.avg * 10,
       r: 100 * a.success * consistency,
-      s: a.secMed == null ? null : (100 * SCORE.speedHalf) / (SCORE.speedHalf + a.secMed),
-      t: a.tokAvg == null ? null : (100 * SCORE.tokenHalf) / (SCORE.tokenHalf + a.tokAvg),
+      s: a.secMed == null ? null : speedPart(a.secMed, c),
+      t: a.tokAvg == null ? null : tokenPart(a.tokAvg, c),
     };
-    a.overall = overallScore(a.parts);
+    a.overall = a.n ? overallScore(a.parts, c) : null;
   }
   return { rows: all.filter((a) => a.n), all, ref };
 }
@@ -634,7 +692,7 @@ function renderBoard(all) {
   $("#boardEmpty").style.display = list.length ? "none" : "block";
   $("#board").innerHTML = !list.length ? "" : `<thead><tr><th class="ck"></th><th>#</th><th class="bm">Model</th><th>Overall</th><th>Quality</th><th>Reliability</th><th>Speed</th><th>Token use</th><th>Tokens/answer</th><th>Time/answer</th><th>API errors</th><th>Spread</th></tr></thead><tbody>` +
     list.map((a, i) => `<tr class="${a.model === qa.judge ? "ref" : ""}" data-i="${i}"><td class="ck">${castBox("quality", a.model)}</td><td>${i + 1}</td><td class="bm" title="${esc(a.model)}">${esc(a.model)}${a.model === qa.judge ? " ★" : ""}</td>
-      <td class="ov"><span class="ovbar"><span style="width:${a.overall ?? 0}%"></span></span><b>${a.overall ?? "–"}</b></td>
+      <td class="ov">${a.overall == null ? `<span class="pill" title="Every answer failed with an API error, so there is nothing to score.">no answers</span>` : `<span class="ovbar"><span style="width:${a.overall}%"></span></span><b>${a.overall}</b>`}</td>
       <td>${f(a.parts.q)}</td><td>${f(a.parts.r)}</td><td>${f(a.parts.s)}</td><td>${f(a.parts.t)}</td>
       <td>${a.tokAvg == null ? "–" : Math.round(a.tokAvg)}</td><td>${a.secMed == null ? "–" : a.secMed.toFixed(1) + "s"}</td>
       <td>${a.fails ? `${a.fails}/${a.attempts}` : "0"}</td><td>${a.sd == null ? "–" : "±" + a.sd.toFixed(1)}</td></tr>`).join("") + "</tbody>";
@@ -789,6 +847,7 @@ function startQuality() {
 }
 async function loadQualityHistory() {
   const h = await (await api("/quality/history")).json();
+  $("#scRun").innerHTML = `<option value="">Sample models</option>` + h.filter((x) => x.answers || x.status === "done").map((x) => `<option value="${x.id}">${x.at} · ${x.models} models${x.agent ? " · agent" : ""}</option>`).join("");
   $("#qhist").innerHTML = `<option value="">—</option>` + h.map((x) => `<option value="${x.id}">${x.at} · ${x.models} models · ${x.tasks} tasks${x.repeats > 1 ? " · ×" + x.repeats : ""}${x.agent ? " · agent" : ""}${x.answers ? " · " + x.answers + " answers" : ""}${STATUS_LABEL[x.status] || ""}</option>`).join("");
 }
 async function openQualityRun(id) {
@@ -798,6 +857,130 @@ async function openQualityRun(id) {
   $("#detail").classList.add("hidden"); $("#qprog").style.width = "100%";
   $("#qstat").textContent = `Viewing saved run ${d.at} · judge ${d.judge}` + (d.repeats > 1 ? ` · ${d.repeats} repeats per task` : "") + (STATUS_LABEL[d.status] || ""); $("#qelapsed").textContent = ""; renderQuality();
 }
+
+/* ---------- scoring ---------- */
+const PARTS = [["q", "Quality"], ["r", "Reliability"], ["s", "Speed"], ["t", "Token use"]];
+const SAMPLES = [
+  { model: "Strong and slow", parts: { q: 95, r: 100, s: 25, t: 40 } },
+  { model: "Balanced", parts: { q: 80, r: 95, s: 60, t: 65 } },
+  { model: "Fast, mediocre", parts: { q: 55, r: 100, s: 85, t: 85 } },
+  { model: "Fast, wrong", parts: { q: 20, r: 100, s: 90, t: 90 } },
+  { model: "Good, flaky API", parts: { q: 85, r: 55, s: 55, t: 60 } },
+  { model: "Verbose", parts: { q: 85, r: 95, s: 45, t: 20 } },
+];
+const SC = { saved: structuredClone(DEFAULT_SCORE), draft: structuredClone(DEFAULT_SCORE), loaded: false, run: null };
+const pct = (x) => Math.round(x * 100);
+const fmtN = (x) => x.toLocaleString(undefined, { maximumFractionDigits: 1 });
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+async function loadScoring() {
+  try {
+    const d = await (await api("/scoring")).json();
+    SC.saved = fromServer(d.config); SC.defaults = fromServer(d.defaults); SC.draft = structuredClone(SC.saved); SC.loaded = true;
+    SCORE = structuredClone(SC.saved);
+  } catch { SC.defaults = structuredClone(DEFAULT_SCORE); }
+  renderHow($("#qHow"), SCORE);
+}
+function howHTML(c) {
+  const ws = PARTS.reduce((a, [k]) => a + c.w[k], 0) || 1, sh = (k) => Math.round((100 * c.w[k]) / ws) + "%";
+  const sp = (x) => Math.round(speedPart(x, c)), tk = (x) => Math.round(tokenPart(x, c)), tp = pct(c.testShare);
+  const terms = PARTS.filter(([k]) => c.w[k]).map(([k]) => `${fmtN(c.w[k] / ws)}·ln ${k.toUpperCase()}`).join(" + ");
+  return `<p>Overall is a <b>weighted geometric mean</b> of four parts, so one weak part pulls the total down hard: a fast model with wrong answers cannot score well.</p>
+    <table><tr><th>Part</th><th>Weight</th><th>0–100 from</th></tr>
+    <tr><td>Quality</td><td>${sh("q")}</td><td>average task score as % of Opus 5.5's (capped at 100); without the baseline, average score × 10. Code tasks: ${tp}% hidden tests + ${100 - tp}% judge.</td></tr>
+    <tr><td>Reliability</td><td>${sh("r")}</td><td>share of answers without an API error × consistency. Consistency = 1 − (average spread of a task's scores across repeats ÷ ${fmtN(c.spread)}); needs repeats ≥ 2, otherwise 1.</td></tr>
+    <tr><td>Speed</td><td>${sh("s")}</td><td><code>100 × ${fmtN(c.speedHalf)} / (${fmtN(c.speedHalf)} + median seconds per answer)</code>: 5s → ${sp(5)}, 20s → ${sp(20)}, 60s → ${sp(60)}.</td></tr>
+    <tr><td>Token use</td><td>${sh("t")}</td><td><code>100 × ${fmtN(c.tokenHalf)} / (${fmtN(c.tokenHalf)} + average output tokens per answer)</code>: 250 → ${tk(250)}, 1,000 → ${tk(1000)}, 3,000 → ${tk(3000)}. Stands in for cost until per-model prices are known.</td></tr></table>
+    <p><code>overall = exp(${terms})</code>, rounded and clamped to 1–100. Speed and token use are absolute, so a model's score does not depend on which other models are in the run. Quality is relative to Opus in the same run. The agent ranks models graded on at least ${c.minTasks} task${c.minTasks === 1 ? "" : "s"}.</p>`;
+}
+function renderHow(el, c) { if (el) el.innerHTML = howHTML(c); }
+function scoringErrors(c) {
+  if (PARTS.some(([k]) => !(c.w[k] >= 0))) return "weights must be zero or positive";
+  if (PARTS.every(([k]) => !c.w[k])) return "at least one weight must be above zero";
+  if (!(c.speedHalf > 0) || !(c.tokenHalf > 0) || !(c.spread > 0)) return "half-points and spread must be above zero";
+  if (!(c.testShare >= 0 && c.testShare <= 1)) return "tests' share must be 0–100%";
+  if (!(c.minTasks >= 1)) return "minimum tasks must be at least 1";
+  return "";
+}
+function renderScoring() {
+  const d = SC.draft, ws = PARTS.reduce((a, [k]) => a + d.w[k], 0) || 1;
+  if (!$("#scW").children.length) {
+    $("#scW").innerHTML = PARTS.map(([k, n]) => `<div class="wrow" data-k="${k}"><span>${n}</span><input type="range" min="0" max="100" step="1"><input type="number" min="0" max="100" step="1"><span class="share"></span></div>`).join("");
+    $("#scW").querySelectorAll(".wrow").forEach((row) => {
+      const k = row.dataset.k, [rg, nb] = row.querySelectorAll("input");
+      const set = (v) => { SC.draft.w[k] = Math.max(0, Math.min(100, Number(v) || 0)) / 100; renderScoring(); };
+      rg.oninput = () => set(rg.value); nb.oninput = () => set(nb.value);
+    });
+    const bind = (id, f) => { $(id).oninput = () => { f(Number($(id).value)); renderScoring(); }; };
+    bind("#scSpeed", (v) => SC.draft.speedHalf = v); bind("#scTok", (v) => SC.draft.tokenHalf = v);
+    bind("#scTest", (v) => SC.draft.testShare = v / 100); bind("#scSpread", (v) => SC.draft.spread = v);
+    bind("#scMin", (v) => SC.draft.minTasks = Math.round(v));
+  }
+  $("#scW").querySelectorAll(".wrow").forEach((row) => {
+    const k = row.dataset.k, [rg, nb] = row.querySelectorAll("input"), v = pct(d.w[k]);
+    if (document.activeElement !== nb) nb.value = v;
+    rg.value = v; row.querySelector(".share").textContent = d.w[k] ? Math.round((100 * d.w[k]) / ws) + "%" : "off";
+    row.classList.toggle("changed", d.w[k] !== SC.saved.w[k]);
+  });
+  const val = (id, v) => { if (document.activeElement !== $(id)) $(id).value = v; };
+  val("#scSpeed", d.speedHalf); val("#scTok", d.tokenHalf); val("#scTest", pct(d.testShare)); val("#scSpread", d.spread); val("#scMin", d.minTasks);
+  const err = scoringErrors(d);
+  if (d.speedHalf > 0) $("#scSpeedEx").textContent = [2, 5, 10, 20, 60].map((x) => `${x}s → ${Math.round(speedPart(x, d))}`).join(" · ");
+  if (d.tokenHalf > 0) $("#scTokEx").textContent = [250, 500, 1000, 3000].map((x) => `${x.toLocaleString()} → ${Math.round(tokenPart(x, d))}`).join(" · ");
+  $("#scTestEx").textContent = `All tests pass, judge gives 6/10 → ${fmtN(10 * d.testShare + 6 * (1 - d.testShare))}/10`;
+  if (d.spread > 0) $("#scSpreadEx").textContent = [0.5, 1, 2].map((x) => `±${x} → consistency ${Math.round(100 * Math.max(0, 1 - x / d.spread))}%`).join(" · ");
+  const dirty = !same(d, SC.saved);
+  $("#scSave").disabled = !dirty || !!err || !SC.loaded; $("#scUndo").disabled = !dirty;
+  $("#scMeta").textContent = !SC.loaded ? "Could not load the saved formula; showing defaults." : err ? "⚠ " + err : dirty ? "Unsaved changes — the preview shows them." : same(SC.saved, SC.defaults) ? "Saved formula: defaults." : "Saved formula: custom.";
+  if (!err) renderHow($("#scHow"), d);
+  renderScorePreview(err);
+}
+function renderScorePreview(err) {
+  const d = SC.draft, run = SC.run;
+  let rows;
+  if (run) {
+    const judge = run.judge || S.qa.judge;
+    const old = aggregate(run.results, SC.saved).all, now = err ? old : aggregate(run.results, d).all;
+    const rank = (list) => Object.fromEntries([...list].filter((a) => a.n).sort((a, b) => (b.overall ?? 0) - (a.overall ?? 0)).map((a, i) => [a.model, i + 1]));
+    const ro = rank(old), rn = rank(now), om = Object.fromEntries(old.map((a) => [a.model, a]));
+    rows = now.filter((a) => a.n).map((a) => ({ model: a.model + (a.model === judge ? " ★" : ""), parts: a.parts, before: om[a.model]?.overall, after: a.overall, rb: ro[a.model], ra: rn[a.model], tasks: Object.keys(a.tasks).length }));
+    $("#scPrevTitle").textContent = "Preview · " + run.at;
+    $("#scPrevSub").textContent = `${rows.length} models from this run, re-scored. Before = saved formula, after = your changes.`;
+  } else {
+    rows = SAMPLES.map((m) => ({ model: m.model, parts: m.parts, before: overallScore(m.parts, SC.saved), after: err ? null : overallScore(m.parts, d) }));
+    const rk = (key) => Object.fromEntries([...rows].sort((a, b) => (b[key] ?? 0) - (a[key] ?? 0)).map((r, i) => [r.model, i + 1]));
+    const rb = rk("before"), ra = rk("after"); rows.forEach((r) => { r.rb = rb[r.model]; r.ra = ra[r.model]; });
+    $("#scPrevTitle").textContent = "Preview · sample models";
+    $("#scPrevSub").textContent = "Typical model profiles with fixed 0–100 parts. Pick a real run on the left to re-score actual results.";
+  }
+  rows.sort((a, b) => (b.after ?? b.before ?? 0) - (a.after ?? a.before ?? 0));
+  const f = (v) => v == null ? "–" : Math.round(v);
+  const delta = (a, b) => a == null || b == null || a === b ? "" : `<span class="${b > a ? "delta-up" : "delta-down"}"> ${b > a ? "▲" : "▼"}${Math.abs(b - a)}</span>`;
+  const mv = (r) => r.rb == null || r.ra == null || r.rb === r.ra ? "" : `<span class="${r.ra < r.rb ? "delta-up" : "delta-down"}"> (was #${r.rb})</span>`;
+  $("#scPrev").innerHTML = `<thead><tr><th>#</th><th class="bm">Model</th><th>Overall</th><th>Before</th><th>Quality</th><th>Reliability</th><th>Speed</th><th>Token use</th>${run ? "<th>Tasks</th>" : ""}</tr></thead><tbody>` +
+    rows.map((r, i) => `<tr><td>${i + 1}${mv(r)}</td><td class="bm" title="${esc(r.model)}">${esc(r.model)}</td>
+      <td class="ov"><span class="ovbar"><span style="width:${r.after ?? 0}%"></span></span><b>${r.after ?? "–"}</b>${delta(r.before, r.after)}</td>
+      <td>${r.before ?? "–"}</td><td>${f(r.parts.q)}</td><td>${f(r.parts.r)}</td><td>${f(r.parts.s)}</td><td>${f(r.parts.t)}</td>${run ? `<td>${r.tasks}${r.tasks < d.minTasks ? " · unranked" : ""}</td>` : ""}</tr>`).join("") + "</tbody>";
+}
+$("#scSave").onclick = async () => {
+  $("#scSave").disabled = true; $("#scMeta").textContent = "Saving…";
+  try {
+    const r = await apiPut("/scoring", toServer(SC.draft));
+    SC.saved = fromServer(r.config); SC.draft = structuredClone(SC.saved); SCORE = structuredClone(SC.saved);
+    renderHow($("#qHow"), SCORE); renderScoring();
+    $("#scMeta").textContent = r.warning ? "⚠ " + r.warning : "Saved. Leaderboards and the agent now use this formula.";
+    if (S.qa.results.length) renderQuality();
+  } catch (e) { $("#scMeta").textContent = "⚠ " + e.message; $("#scSave").disabled = false; }
+};
+$("#scUndo").onclick = () => { SC.draft = structuredClone(SC.saved); renderScoring(); };
+$("#scDefault").onclick = () => { SC.draft = structuredClone(SC.defaults || DEFAULT_SCORE); renderScoring(); };
+$("#scRun").onchange = async () => {
+  const id = $("#scRun").value;
+  if (!id) { SC.run = null; return renderScoring(); }
+  const d = await (await api("/quality/history/" + id)).json();
+  SC.run = d.error ? null : { at: d.at, judge: d.judge, results: d.results };
+  renderScoring();
+};
+$("#qHowEdit").onclick = (e) => { e.preventDefault(); setView("scoring"); };
 
 /* ---------- agent ---------- */
 const fmtTime = (t) => { if (!t || t.startsWith("0001")) return "never"; const d = new Date(t); return d.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }); };
@@ -983,12 +1166,12 @@ addEventListener("resize", () => { if (S.view === "quality") renderScatter(aggre
     (Array.isArray(st) ? st : qt.tasks.map((t) => t.id)).forEach((id) => qt.tasks.some((t) => t.id === id) && S.qa.selTasks.add(id));
     renderModels(); renderTasks();
     await Promise.all([loadSpeedHistory(), loadQualityHistory(), loadSpeedLatest(),
-      api("/agent").then((r) => r.json()).then((a) => { S.agent = a; }).catch(() => {})]);
+      api("/agent").then((r) => r.json()).then((a) => { S.agent = a; }).catch(() => {}), loadScoring()]);
     const h = location.hash.slice(1);
-    if (h === "agent" || h === "quality" || h === "speed") setView(h);
+    if (["agent", "quality", "speed", "scoring"].includes(h)) setView(h);
     else if (h.startsWith("q-")) { setView("quality"); openQualityRun(h.slice(2)); }
     else if (h) openSpeedRun(h);
-    else setView(["quality", "agent"].includes(store.get("bench.view")) ? store.get("bench.view") : "speed");
+    else setView(["quality", "agent", "scoring"].includes(store.get("bench.view")) ? store.get("bench.view") : "speed");
   } catch (e) { $("#base").textContent = "backend unreachable: " + e.message; }
 })();
 </script>

@@ -15,8 +15,9 @@ import (
 func ptr(v float64) *float64 { return &v }
 
 func TestOverallMatchesPage(t *testing.T) {
-	speed := func(sec float64) *float64 { return ptr(100 * speedHalfSecs / (speedHalfSecs + sec)) }
-	tokens := func(n float64) *float64 { return ptr(100 * tokenHalf / (tokenHalf + n)) }
+	d := DefaultScoring()
+	speed := func(sec float64) *float64 { return ptr(100 * d.SpeedHalfSecs / (d.SpeedHalfSecs + sec)) }
+	tokens := func(n float64) *float64 { return ptr(100 * d.TokenHalf / (d.TokenHalf + n)) }
 	cases := []struct {
 		name string
 		p    ScoreParts
@@ -30,7 +31,7 @@ func TestOverallMatchesPage(t *testing.T) {
 		{"all failed", ScoreParts{0, 0, nil, nil}, 1},
 	}
 	for _, c := range cases {
-		require.Equal(t, c.want, Overall(c.p), c.name)
+		require.Equal(t, c.want, Overall(c.p, d), c.name)
 	}
 }
 
@@ -44,7 +45,7 @@ func TestScoreModels(t *testing.T) {
 		{Model: "m", Task: "b", OK: true, Score: s(9.5), Secs: 6, Tokens: 400},
 		{Model: "m", Task: "b", OK: false},
 	}
-	out := ScoreModels(results, "ref")
+	out := ScoreModels(results, "ref", DefaultScoring())
 	require.Len(t, out, 2)
 	byModel := map[string]ModelScore{out[0].Model: out[0], out[1].Model: out[1]}
 	m := byModel["m"]
@@ -55,6 +56,37 @@ func TestScoreModels(t *testing.T) {
 	require.NotNil(t, m.Spread)
 	require.InDelta(t, 100*0.75*(1-0.7071067811865476/5), m.Parts.Reliability, 1e-6)
 	require.Equal(t, 77, byModel["ref"].Overall)
+}
+
+func TestScoringConfig(t *testing.T) {
+	d := DefaultScoring()
+	require.NoError(t, d.Validate())
+	bad := d
+	bad.WeightQuality, bad.WeightReliability, bad.WeightSpeed, bad.WeightTokens = 0, 0, 0, 0
+	require.Error(t, bad.Validate())
+	bad = d
+	bad.CodeTestWeight = 1.5
+	require.Error(t, bad.Validate())
+	bad = d
+	bad.SpeedHalfSecs = 0
+	require.Error(t, bad.Validate())
+
+	judge := 6.0
+	r := QualityResult{OK: true, Tests: &TestResult{Passed: 4, Total: 4}, Judge: &Verdict{Score: &judge}}
+	require.InDelta(t, 0.6*10+0.4*6, *d.ResultScore(r), 1e-9)
+	testsOnly := d
+	testsOnly.CodeTestWeight = 1
+	require.InDelta(t, 10, *testsOnly.ResultScore(r), 1e-9, "tests' share re-scores past answers")
+	require.Nil(t, d.ResultScore(QualityResult{OK: false}))
+
+	qualityOnly := ScoringConfig{WeightQuality: 1, SpeedHalfSecs: 20, TokenHalf: 1000, CodeTestWeight: 0.6, SpreadForZero: 5, MinTasksRanked: 1}
+	require.Equal(t, 90, Overall(ScoreParts{Quality: 90, Reliability: 10, Speed: ptr(5), Tokens: ptr(5)}, qualityOnly),
+		"zero weights drop a part entirely")
+	slowOK := d
+	slowOK.SpeedHalfSecs = 60
+	s1 := ScoreModels([]QualityResult{{Model: "m", Task: "a", OK: true, Score: ptr(9), Judge: &Verdict{Score: ptr(9)}, Secs: 30}}, "", d)
+	s2 := ScoreModels([]QualityResult{{Model: "m", Task: "a", OK: true, Score: ptr(9), Judge: &Verdict{Score: ptr(9)}, Secs: 30}}, "", slowOK)
+	require.Greater(t, s2[0].Overall, s1[0].Overall, "a larger speed half-point is kinder to slow models")
 }
 
 func TestNextWeekly(t *testing.T) {

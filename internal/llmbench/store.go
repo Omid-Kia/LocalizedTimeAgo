@@ -294,6 +294,36 @@ func runStatus(r Run) string {
 	return StatusDone
 }
 
+// Scoring returns the saved score formula, or the default when none is saved or it is invalid.
+func (s *Store) Scoring(ctx context.Context) ScoringConfig {
+	var rows []AgentState
+	if err := s.db.WithContext(ctx).Where("key = ?", "scoring").Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
+		return DefaultScoring()
+	}
+	c := DefaultScoring()
+	if json.Unmarshal([]byte(rows[0].Value), &c) != nil || c.Validate() != nil {
+		return DefaultScoring()
+	}
+	return c
+}
+
+// SaveScoring stores a validated score formula.
+func (s *Store) SaveScoring(ctx context.Context, c ScoringConfig) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	b, err := json.Marshal(c)
+	if err != nil {
+		return fmt.Errorf("encode scoring: %w", err)
+	}
+	err = s.db.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).
+		Create(&AgentState{Key: "scoring", Value: string(b), UpdatedAt: time.Now()}).Error
+	if err != nil {
+		return fmt.Errorf("save scoring: %w", err)
+	}
+	return nil
+}
+
 // Reference returns the cached reference answer for a task.
 func (s *Store) Reference(ctx context.Context, taskID string) (*Reference, error) {
 	var refs []Reference

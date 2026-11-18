@@ -14,7 +14,6 @@ import (
 )
 
 const (
-	codeTestWeight   = 0.6
 	maxScore         = 10.0
 	candidateTokens  = 8000
 	referenceTokens  = 12000
@@ -320,7 +319,8 @@ func parseVerdict(s string) (*Verdict, bool) {
 	return &Verdict{Score: &sc, Reasoning: raw.Reasoning, Checklist: raw.Checklist}, true
 }
 
-// combine blends hidden-test pass rate and the judge score; code tasks weigh tests at 60%.
+// combine blends hidden-test pass rate and the judge score with the default tests' share. Pages and rankings
+// re-score answers with the saved formula (ScoringConfig.ResultScore); this stored value is the default view.
 func combine(tests *TestResult, v *Verdict) *float64 {
 	var js *float64
 	if v != nil {
@@ -333,7 +333,8 @@ func combine(tests *TestResult, v *Verdict) *float64 {
 	if js == nil {
 		return &ts
 	}
-	s := codeTestWeight*ts + (1-codeTestWeight)*(*js)
+	w := DefaultScoring().CodeTestWeight
+	s := w*ts + (1-w)*(*js)
 	return &s
 }
 
