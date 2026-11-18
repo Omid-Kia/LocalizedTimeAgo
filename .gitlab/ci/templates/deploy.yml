@@ -22,13 +22,6 @@ deploy:
       --set imageTag="${CI_COMMIT_REF_SLUG}"
       --set secrets.postgresPassword="${POSTGRES_PASSWORD}"
       --set secrets.redisPassword="${REDIS_PASSWORD}"
-      --set llmbench.enabled="${LLMBENCH_ENABLED:-false}"
-      --set nineRouter.enabled="${NINEROUTER_ENABLED:-false}"
-      --set llmbench.auth="${LLMBENCH_AUTH:-true}"
-      --set-string secrets.llmbenchAccessToken="${LLMBENCH_ACCESS_TOKEN}"
-      --set-string secrets.llmbenchSnappKey="${LLMBENCH_SNAPP_KEY}"
-      --set-string secrets.llmbenchNineRouterKey="${LLMBENCH_9ROUTER_KEY}"
-      --set-string secrets.nineRouterInitialPassword="${NINEROUTER_PASSWORD}"
     - helm status "${HELM_RELEASE_NAME}" --kubeconfig="${KUBE_CONFIG}"
   environment:
     name: production

@@ -86,8 +86,9 @@ spec:
             - name: INITIAL_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.existingSecret }}
+                  name: {{ .Values.llmbench.secretName }}
                   key: {{ .Values.nineRouter.secretKeys.initialPassword }}
+                  optional: true
           {{- end }}
           volumeMounts:
             - name: data

@@ -105,19 +105,20 @@ spec:
             - name: LLMBENCH_ACCESS_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.existingSecret }}
+                  name: {{ .Values.llmbench.secretName }}
                   key: {{ .Values.llmbench.secretKeys.accessToken }}
                   optional: true
             - name: LLMBENCH_KEY_SNAPP
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.existingSecret }}
+                  name: {{ .Values.llmbench.secretName }}
                   key: {{ .Values.llmbench.secretKeys.snappKey }}
+                  optional: true
             {{- if .Values.nineRouter.enabled }}
             - name: LLMBENCH_KEY_9ROUTER
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.existingSecret }}
+                  name: {{ .Values.llmbench.secretName }}
                   key: {{ .Values.llmbench.secretKeys.nineRouterKey }}
                   optional: true
             {{- end }}
