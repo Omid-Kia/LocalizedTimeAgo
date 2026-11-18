@@ -311,3 +311,42 @@ func TestCheckModels(t *testing.T) {
 	require.Equal(t, "nope:x", down[1].Model, "unknown providers count as unavailable")
 	require.EqualValues(t, 4, steps.Load())
 }
+
+func TestChooseGradingAndTestsOnly(t *testing.T) {
+	down := map[string]bool{"opus": true}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if down[body.Model] {
+			w.WriteHeader(http.StatusPaymentRequired)
+			_, _ = w.Write([]byte(`{"error":{"message":"insufficient_quota"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}],"usage":{"completion_tokens":1}}`))
+	}))
+	defer srv.Close()
+	p := NewProviders([]Provider{{Name: "r", BaseURL: srv.URL, APIKey: "k"}})
+	tasks := []Task{{ID: "code", Kind: KindCode}, {ID: "review", Kind: KindJudge}, {ID: "tests", Kind: KindTestWrite}}
+	e := NewEngine(p, nil, nil, "r:opus", []string{"r:glm", "r:qwen"}, tasks)
+
+	g := e.ChooseGrading(context.Background())
+	require.Equal(t, GradeBackup, g.Mode)
+	require.Equal(t, "r:glm", g.Judge)
+	require.Contains(t, g.Reason, "insufficient_quota")
+	require.Len(t, e.RunTasks(nil, g), 3)
+
+	down["glm"] = true
+	g = e.ChooseGrading(context.Background())
+	require.Equal(t, "r:qwen", g.Judge, "the next backup that answers is used")
+
+	down["qwen"] = true
+	g = e.ChooseGrading(context.Background())
+	require.Equal(t, GradeTests, g.Mode)
+	require.Empty(t, g.Judge)
+	require.Equal(t, []Task{tasks[0], tasks[2]}, e.RunTasks(nil, g), "tests-only runs keep machine-checked tasks")
+
+	down["opus"] = false
+	require.Equal(t, Grading{Mode: GradeJudge, Judge: "r:opus"}, e.ChooseGrading(context.Background()))
+}

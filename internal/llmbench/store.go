@@ -65,6 +65,8 @@ type Reference struct {
 	Secs      float64
 	Tokens    int
 	UpdatedAt time.Time
+	// Model wrote this reference; it is not stored, since only the configured judge's references are.
+	Model string `gorm:"-"`
 }
 
 // TableName keeps benchmark tables apart from application tables.

@@ -19,6 +19,7 @@ data:
   LLMBENCH_ENABLED: "true"
   LLMBENCH_PROVIDERS: {{ include "url-shortener.llmbenchProviders" . | quote }}
   LLMBENCH_JUDGE: {{ .Values.llmbench.judge | quote }}
+  LLMBENCH_BACKUP_JUDGES: {{ .Values.llmbench.backupJudges | default "" | quote }}
   {{- if and .Values.nineRouter.enabled .Values.llmbench.hiddenProviders }}
   LLMBENCH_HIDDEN_PROVIDERS: {{ .Values.llmbench.hiddenProviders | quote }}
   {{- end }}

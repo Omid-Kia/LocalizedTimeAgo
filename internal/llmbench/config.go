@@ -32,8 +32,10 @@ type Config struct {
 	Providers   []Provider
 	AccessToken string
 	Judge       string
-	GoBin       string
-	WorkDir     string
+	// BackupJudges grade, in order, when the judge is unavailable and the agent's ranking offers no backup.
+	BackupJudges []string
+	GoBin        string
+	WorkDir      string
 }
 
 // ConfigFromEnv reads the benchmark configuration from the environment.
@@ -70,6 +72,11 @@ func ConfigFromEnv() Config {
 			key = os.Getenv("LLMBENCH_API_KEY")
 		}
 		c.Providers = append(c.Providers, Provider{Name: name, BaseURL: url, APIKey: key, Hidden: hidden[name]})
+	}
+	for _, m := range strings.Split(os.Getenv("LLMBENCH_BACKUP_JUDGES"), ",") {
+		if m = strings.TrimSpace(m); m != "" {
+			c.BackupJudges = append(c.BackupJudges, m)
+		}
 	}
 	c.Judge = os.Getenv("LLMBENCH_JUDGE")
 	if c.Judge == "" && len(c.Providers) > 0 {

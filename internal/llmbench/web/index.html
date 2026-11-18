@@ -283,6 +283,7 @@ td.ck, th.ck { width: 28px; text-align: center !important; }
       <div class="progress"><div id="qprog"></div></div>
       <div class="status"><span id="qstat">Pick models and tasks, then run. Opus 5.5 writes reference answers and judges every answer.</span><span id="qelapsed"></span></div>
       <details class="skipped hidden" id="qskip"></details>
+      <div class="skipped hidden" id="qgrade"></div>
     </div>
     <div class="tiles">
       <div class="tile"><div class="k">Best overall score</div><div class="v" id="qBest">–</div><div class="s" id="qBestS">&nbsp;</div></div>
@@ -595,6 +596,16 @@ function startSpeed() {
 }
 // shortErr trims a provider error to its useful part, e.g. the upstream message inside nested JSON.
 const shortErr = (e) => { const t = String(e || ""), m = [...t.matchAll(/"message\\?":\\?"([^"\\]+)/g)].pop(); return (m ? m[1] : t).slice(0, 160); };
+// gradingNote explains a run that was not graded by the configured judge.
+function gradingNote(g) {
+  if (!g || !g.mode || g.mode === "judge") return "";
+  const code = String(g.reason || "").match(/\d{3} · [a-z_]+/), who = String(g.reason || "").split(" is unavailable")[0];
+  const why = code ? `${who} is unavailable (${code[0]})` : shortErr(g.reason);
+  return g.mode === "backup"
+    ? `⚠ Graded by backup judge <b>${esc(g.judge)}</b> because ${esc(why)}. It is left out of this run's ranking, and cached Opus answers still serve as the reference and baseline where available. Scores are not directly comparable with Opus-graded runs.`
+    : `⚠ Graded by hidden tests only (code and test-writing tasks): ${esc(why)}. Judge-only tasks were skipped.`;
+}
+function renderGrading(el, g) { S.qa.grading = g; const h = gradingNote(g); el.classList.toggle("hidden", !h); el.innerHTML = h; el.title = g?.reason || ""; }
 function renderSkipped(el, skipped) {
   const list = skipped || [];
   el.classList.toggle("hidden", !list.length);
@@ -730,7 +741,7 @@ function renderQuality() {
   const set = (id, v, s) => { $(id).textContent = v; $(id + "S").textContent = s || " "; };
   const best = all.filter((r) => r.model !== qa.judge && r.overall != null).sort((a, b) => b.overall - a.overall)[0];
   set("#qBest", best ? String(best.overall) : "–", best ? `${best.model}` + (best.pct != null ? ` · quality ${best.pct.toFixed(0)}% of Opus` : "") : "");
-  set("#qRef", ref ? ref.avg.toFixed(2) : "–", ref ? "Opus 5.5 score /10 (self-judged)" : "baseline not included");
+  set("#qRef", ref ? ref.avg.toFixed(2) : "–", ref ? (qa.grading?.mode === "backup" ? `Opus 5.5 score /10 (judged by ${qa.grading.judge.split("/").pop()})` : qa.grading?.mode === "tests" ? "Opus 5.5 score /10 (hidden tests)" : "Opus 5.5 score /10 (self-judged)") : "baseline not included");
   const tp = rows.reduce((s, r) => s + r.tp, 0), tt = rows.reduce((s, r) => s + r.tt, 0);
   set("#qTests", tt ? Math.round((tp / tt) * 100) + "%" : "–", tt ? `${tp} of ${tt} hidden tests, all models` : "");
   const fails = qa.results.filter((r) => !r.ok).length;
@@ -851,9 +862,12 @@ function startQuality() {
   qa.evalT0 = 0;
   const tick = setInterval(() => { $("#qelapsed").textContent = fmtDur(Date.now() - qa.t0) + (qa.evalT0 ? eta(qa.evalT0, qa.results.length, qa.total) : ""); }, 500);
   $("#qcancel").classList.remove("hidden"); $("#qcancel").disabled = false;
-  $("#qstat").textContent = "Checking the models and the judge are available…"; $("#qprog").style.width = "1%"; renderSkipped($("#qskip"), []);
+  $("#qstat").textContent = "Checking the models and the judge are available…"; $("#qprog").style.width = "1%"; renderSkipped($("#qskip"), []); renderGrading($("#qgrade"), null);
+  es.addEventListener("grading", () => { $("#qstat").textContent = "Checking the judge (Opus) is available…"; });
   es.addEventListener("checked", (e) => { const d = JSON.parse(e.data); $("#qstat").textContent = `Health check · ${d.done} of ${d.total} models (including the judge)`; $("#qprog").style.width = (d.done / d.total) * 2 + "%"; });
-  es.addEventListener("start", (e) => { const d = JSON.parse(e.data); renderSkipped($("#qskip"), d.skipped); $("#qstat").textContent = "Getting Opus reference answers…"; });
+  es.addEventListener("start", (e) => { const d = JSON.parse(e.data); renderSkipped($("#qskip"), d.skipped); renderGrading($("#qgrade"), d.grading);
+    if (d.tasks) { qa.runTasks = d.tasks.map((t) => qa.tasks.find((x) => x.id === t.id) || t); renderQuality(); }
+    $("#qstat").textContent = d.grading?.mode === "tests" ? "Answering and running hidden tests…" : "Getting reference answers…"; });
   es.addEventListener("phase", (e) => { const d = JSON.parse(e.data);
     if (d.phase === "evaluate") { qa.total = d.total; qa.evalT0 = Date.now(); $("#qstat").textContent = `Answering and grading · 0 of ${d.total}`; }
     else $("#qstat").textContent = `Getting Opus reference answers for ${d.total} tasks (cached after first run)…`; });
@@ -877,7 +891,7 @@ async function openQualityRun(id) {
   const qa = S.qa; $("#qhist").value = id; qa.results = d.results; qa.total = d.results.length; qa.sel = null;
   qa.runTasks = d.tasks.map((t) => qa.tasks.find((x) => x.id === t.id) || t);
   $("#detail").classList.add("hidden"); $("#qprog").style.width = "100%";
-  $("#qstat").textContent = `Viewing saved run ${d.at} · judge ${d.judge}` + (d.repeats > 1 ? ` · ${d.repeats} repeats per task` : "") + (STATUS_LABEL[d.status] || ""); $("#qelapsed").textContent = ""; renderQuality(); renderSkipped($("#qskip"), d.skipped);
+  $("#qstat").textContent = `Viewing saved run ${d.at} · judge ${d.judge}` + (d.repeats > 1 ? ` · ${d.repeats} repeats per task` : "") + (STATUS_LABEL[d.status] || ""); $("#qelapsed").textContent = ""; renderGrading($("#qgrade"), d.grading); renderSkipped($("#qskip"), d.skipped); renderQuality();
 }
 
 /* ---------- scoring ---------- */
@@ -1024,9 +1038,9 @@ function renderAgent(a) {
   const strip = (m) => m.startsWith(prefix) ? m.slice(prefix.length) : m;
   const byModel = Object.fromEntries(ranked.map((s) => [strip(s.model), s]));
   const set = (id, v, sub) => { $(id).textContent = v; $(id + "S").textContent = sub || "\u00a0"; };
-  const pr = a.progress, phaseName = { health: "health check", reference: "Opus reference answers", evaluate: "answering and grading" };
-  $("#agStat").textContent = pr ? `Running ${pr.job}` + (pr.phase ? ` · ${phaseName[pr.phase] || pr.phase} ${pr.done} of ${pr.total}` : "") +
-    (pr.phase ? eta(new Date(pr.phaseAt).getTime(), pr.done, pr.total) : "") + ` · ${fmtDur(Date.now() - new Date(pr.started))} so far`
+  const pr = a.progress, phaseName = { health: "health check", grading: "checking the judge", reference: "reference answers", evaluate: "answering and grading" };
+  $("#agStat").textContent = pr ? `Running ${pr.job}` + (pr.phase ? ` · ${phaseName[pr.phase] || pr.phase}` + (pr.total ? ` ${pr.done} of ${pr.total}` : "…") : "") +
+    (pr.phase && pr.total ? eta(new Date(pr.phaseAt).getTime(), pr.done, pr.total) : "") + ` · ${fmtDur(Date.now() - new Date(pr.started))} so far`
     : a.lastError ? "⚠ " + a.lastError : "Idle.";
   $("#agProgWrap").classList.toggle("hidden", !pr?.total);
   if (pr?.total) $("#agProg").style.width = (pr.done / pr.total) * 100 + "%";
@@ -1075,7 +1089,9 @@ function renderAgent(a) {
   renderCustom(a, hmap, byModel);
   $("#agRankEmpty").style.display = ranked.length ? "none" : "block";
   $("#agRankSub").textContent = (a.ranking?.partial ? `Partial: built from the ${a.ranking.answers} answers graded before the benchmark stopped; models need 3+ graded tasks to be ranked. ` : "From the last benchmark. ") +
-    "Opus is the judge, so it is not ranked; combos with pinning put it first while healthy.";
+    (a.ranking?.grading?.mode === "backup" ? `Opus was unavailable, so ${strip(a.ranking.grading.judge)} judged this benchmark and is not ranked in it. `
+      : a.ranking?.grading?.mode === "tests" ? "No model could judge, so this benchmark was scored by hidden tests only, on code and test-writing tasks. " : "") +
+    "Opus is the reference, so it is not ranked; combos with pinning put it first while healthy.";
   $("#agBench").textContent = a.resumable ? "Resume benchmark" : "Run benchmark now";
   $("#agOpenRun").classList.toggle("hidden", !a.ranking?.runId);
   const inCombo = (m) => a.combos.filter((c) => (c.current || []).includes(m)).map((c) => c.spec.name), f = (v) => v == null ? "–" : Math.round(v);

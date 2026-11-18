@@ -79,6 +79,9 @@ llmbench:
   # Comma-separated name=baseURL pairs. A "9router" provider is appended automatically when nineRouter.enabled.
   providers: "snapp=https://ai.snapp.tech/v1"
   judge: "snapp:anthropic/claude-opus-5.5"
+  # Grade when the judge does not answer (e.g. Snapp's monthly cap on Claude/GPT/Gemini/Grok). The models with the
+  # best quality in the agent's last ranking are tried first, then these; if none answers, only hidden tests score.
+  backupJudges: "9router:snapp/zai/glm-5.3,9router:snapp/particle/Particle-1,9router:snapp/qwen/Qwen3.8-Max,9router:snapp/minimax/MiniMax-M2.7-highspeed,9router:snapp/deepseek/DeepSeek-V4-Pro,9router:snapp/qwen/Qwen3-Coder-Next"
   # Kept out of the model list while nineRouter.enabled, because 9router already routes to it; the judge still
   # calls it directly so grading does not depend on 9router.
   hiddenProviders: "snapp"

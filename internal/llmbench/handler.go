@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -69,7 +70,7 @@ func New(ctx context.Context, cfg Config, db *gorm.DB) (*Handler, error) {
 	}
 	h := &Handler{
 		cfg: cfg, providers: providers, store: store, tasks: tasks, runner: runner, cancels: map[string]context.CancelFunc{},
-		engine: NewEngine(providers, runner, store, cfg.Judge, tasks),
+		engine: NewEngine(providers, runner, store, cfg.Judge, cfg.BackupJudges, tasks),
 	}
 	h.startAgent(ctx, db)
 	return h, nil
@@ -348,8 +349,12 @@ func (h *Handler) speedRun(c echo.Context) error {
 	defer done()
 	sse := newSSE(c)
 	defer sse.close()
-	models, skipped, ok := h.preflight(ctx, sse, models, "")
+	models, skipped, ok := h.preflight(ctx, sse, models)
 	if !ok {
+		return nil
+	}
+	if len(models) == 0 {
+		sse.emit("done", map[string]any{"error": "none of the selected models are available right now", "skipped": skipped})
 		return nil
 	}
 	settings := map[string]any{"at": time.Now().Format(time.DateTime), "runs": runs, "max_tokens": maxTokens, "prompt": prompt, "skipped": skipped}
@@ -384,9 +389,15 @@ func (h *Handler) qualityRun(c echo.Context) error {
 		return c.JSON(http.StatusConflict, map[string]string{"error": "a quality run is already in progress"})
 	}
 	defer h.engine.Unlock()
-	models := splitList(c.QueryParam("models"), maxModels)
-	if c.QueryParam("baseline") != "0" && !contains(models, h.cfg.Judge) {
-		models = append(models, h.cfg.Judge)
+	judge := h.engine.Judge()
+	baseline := c.QueryParam("baseline") != "0"
+	var models []string
+	for _, m := range splitList(c.QueryParam("models"), maxModels) {
+		if m == judge {
+			baseline = true
+		} else {
+			models = append(models, m)
+		}
 	}
 	taskIDs := splitList(c.QueryParam("tasks"), len(h.tasks))
 	workers := intParam(c, "workers", 6, 1, maxWorkers)
@@ -395,12 +406,32 @@ func (h *Handler) qualityRun(c echo.Context) error {
 	defer done()
 	sse := newSSE(c)
 	defer sse.close()
-	models, skipped, ok := h.preflight(ctx, sse, models, h.cfg.Judge)
+	models, skipped, ok := h.preflight(ctx, sse, models)
 	if !ok {
 		return nil
 	}
-	tasks := h.engine.SelectTasks(taskIDs)
-	settings := map[string]any{"at": time.Now().Format(time.DateTime), "judge": h.cfg.Judge, "race": h.runner.Race(),
+	sse.emit("grading", map[string]any{"judge": judge})
+	g := h.engine.ChooseGrading(ctx)
+	if ctx.Err() != nil {
+		sse.emit("done", map[string]any{"cancelled": true})
+		return nil
+	}
+	if g.Mode == GradeBackup && contains(models, g.Judge) {
+		models = slices.DeleteFunc(models, func(m string) bool { return m == g.Judge })
+	}
+	if len(models) == 0 && (len(skipped) > 0 || !baseline) {
+		sse.emit("done", map[string]any{"error": "none of the selected models are available right now", "skipped": skipped})
+		return nil
+	}
+	if baseline {
+		models = append(models, judge)
+	}
+	tasks := h.engine.RunTasks(taskIDs, g)
+	if len(tasks) == 0 {
+		sse.emit("done", map[string]any{"error": "no model can judge right now (" + g.Reason + ") and none of the selected tasks has hidden tests", "skipped": skipped})
+		return nil
+	}
+	settings := map[string]any{"at": time.Now().Format(time.DateTime), "judge": g.Judge, "grading": g, "race": h.runner.Race(),
 		"repeats": repeats, "tasks": tasks, "skipped": skipped}
 	summary := func(n int32) map[string]any {
 		return map[string]any{"models": len(models), "tasks": len(tasks), "repeats": repeats, "answers": n}
@@ -410,9 +441,9 @@ func (h *Handler) qualityRun(c echo.Context) error {
 		sse.emit("done", map[string]any{"error": err.Error()})
 		return nil
 	}
-	sse.emit("start", map[string]any{"id": id, "skipped": skipped})
+	sse.emit("start", map[string]any{"id": id, "skipped": skipped, "grading": g, "tasks": tasks})
 	var count atomic.Int32
-	h.engine.Run(ctx, models, taskIDs, workers, repeats, nil, func(ev string, data any) {
+	h.engine.Run(ctx, g, models, taskIDs, workers, repeats, nil, func(ev string, data any) {
 		if ev == "result" {
 			if err := h.store.AddResult(ctx, id, data); err != nil {
 				logrus.WithError(err).Error("llmbench: save quality result")
@@ -429,41 +460,21 @@ func (h *Handler) qualityRun(c echo.Context) error {
 	return nil
 }
 
-// preflight pings the run's models (and the judge, when given) and drops the ones that do not answer, so
-// unavailable models are never benchmarked. It reports progress over SSE and ends the stream itself when
-// nothing can run, returning ok=false.
-func (h *Handler) preflight(ctx context.Context, sse *sse, models []string, judge string) ([]string, []HealthResult, bool) {
-	check := models
-	if judge != "" && !contains(check, judge) {
-		check = append(append([]string{}, models...), judge)
-	}
-	sse.emit("check", map[string]any{"total": len(check)})
+// preflight pings the run's models and drops the ones that do not answer, so unavailable models are never
+// benchmarked. It reports progress over SSE; when the run is cancelled meanwhile it ends the stream and
+// returns ok=false.
+func (h *Handler) preflight(ctx context.Context, sse *sse, models []string) ([]string, []HealthResult, bool) {
+	sse.emit("check", map[string]any{"total": len(models)})
 	n := 0
-	ok, down := CheckModels(ctx, h.providers, check, func(r HealthResult) {
+	ok, down := CheckModels(ctx, h.providers, models, func(r HealthResult) {
 		n++
-		sse.emit("checked", map[string]any{"done": n, "total": len(check), "model": r.Model, "ok": r.OK})
+		sse.emit("checked", map[string]any{"done": n, "total": len(models), "model": r.Model, "ok": r.OK})
 	})
 	if ctx.Err() != nil {
 		sse.emit("done", map[string]any{"cancelled": true})
 		return nil, nil, false
 	}
-	for _, d := range down {
-		if d.Model == judge {
-			sse.emit("done", map[string]any{"error": "the judge " + judge + " is unavailable, so answers cannot be graded: " + d.Err, "skipped": down})
-			return nil, nil, false
-		}
-	}
-	var run []string
-	for _, m := range ok {
-		if contains(models, m) {
-			run = append(run, m)
-		}
-	}
-	if len(run) == 0 {
-		sse.emit("done", map[string]any{"error": "none of the selected models are available right now", "skipped": down})
-		return nil, nil, false
-	}
-	return run, down, true
+	return ok, down, true
 }
 
 func finalStatus(ctx context.Context) string {

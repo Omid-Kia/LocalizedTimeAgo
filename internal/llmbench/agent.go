@@ -41,7 +41,6 @@ const (
 	defaultPinned     = "snapp/anthropic/claude-opus-5.5"
 	defaultMinQuality = 85.0
 	resumeWindow      = 24 * time.Hour
-	judgeRetry        = 30 * time.Minute
 )
 
 // ComboSpec describes one 9router combo the agent maintains and how its models are chosen.
@@ -235,6 +234,7 @@ type Ranking struct {
 	TotalTasks int          `json:"totalTasks"`
 	Answers    int          `json:"answers"`
 	Scores     []ModelScore `json:"scores"`
+	Grading    Grading      `json:"grading"`
 }
 
 // benchRun remembers the agent's unfinished benchmark so it can be resumed.
@@ -242,6 +242,7 @@ type benchRun struct {
 	RunID   string    `json:"runId"`
 	Started time.Time `json:"started"`
 	Tasks   []string  `json:"tasks"`
+	Grader  string    `json:"grader"`
 }
 
 // Proposal is a combo change waiting for approval.
@@ -327,9 +328,7 @@ func (a *Agent) tick(ctx context.Context) {
 		last = now
 		a.save(ctx, "lastBenchmark", last)
 	}
-	var retry time.Time
-	a.load(ctx, "benchRetry", &retry)
-	if (!now.Before(a.NextBenchmark(last)) || a.interruptedBenchmark(ctx)) && !now.Before(retry) {
+	if !now.Before(a.NextBenchmark(last)) || a.interruptedBenchmark(ctx) {
 		a.run(ctx, "benchmark", a.benchmark)
 		return
 	}
@@ -351,9 +350,9 @@ func (a *Agent) interruptedBenchmark(ctx context.Context) bool {
 }
 
 // resumable returns the unfinished benchmark to continue, if any, with its results so far.
-func (a *Agent) resumable(ctx context.Context) (string, []QualityResult) {
+func (a *Agent) resumable(ctx context.Context, g Grading) (string, []QualityResult) {
 	var b benchRun
-	if !a.load(ctx, "benchRun", &b) || time.Since(b.Started) > resumeWindow || !slices.Equal(b.Tasks, a.cfg.Tasks) {
+	if !a.load(ctx, "benchRun", &b) || time.Since(b.Started) > resumeWindow || !slices.Equal(b.Tasks, a.cfg.Tasks) || (b.Grader != g.Judge && (b.Grader != "" || g.Mode != GradeJudge)) {
 		return "", nil
 	}
 	st, err := a.store.RunStatus(ctx, b.RunID)
@@ -482,11 +481,6 @@ func (a *Agent) health(ctx context.Context) error {
 }
 
 func (a *Agent) benchmark(ctx context.Context) error {
-	if _, down := CheckModels(ctx, a.providers, []string{a.judge}, nil); len(down) > 0 && ctx.Err() == nil {
-		a.save(ctx, "benchRetry", time.Now().Add(judgeRetry))
-		return fmt.Errorf("the judge %s is unavailable, so the benchmark cannot grade answers; retrying in %s: %s",
-			a.judge, shortDuration(judgeRetry), down[0].Err)
-	}
 	if err := a.health(ctx); err != nil {
 		return fmt.Errorf("health check before benchmark: %w", err)
 	}
@@ -505,22 +499,31 @@ func (a *Agent) benchmark(ctx context.Context) error {
 	if len(models) == 0 {
 		return errors.New("no healthy models to benchmark")
 	}
+	a.setPhase("grading", 0)
+	g := a.engine.ChooseGrading(ctx)
+	if ctx.Err() != nil {
+		return errors.New("cancelled")
+	}
+	models = slices.DeleteFunc(models, func(m string) bool { return m == g.Judge })
 	models = append(models, a.judge)
-	tasks := a.engine.SelectTasks(a.cfg.Tasks)
+	tasks := a.engine.RunTasks(a.cfg.Tasks, g)
+	if len(tasks) == 0 {
+		return fmt.Errorf("no model can judge (%s) and none of the agent's tasks has hidden tests", g.Reason)
+	}
 	summary := func(n int) map[string]any {
 		return map[string]any{"models": len(models), "tasks": len(tasks), "repeats": 1, "agent": true, "answers": n}
 	}
 
-	runID, done := a.resumable(ctx)
+	runID, done := a.resumable(ctx, g)
 	if runID == "" {
 		now := time.Now()
 		a.save(ctx, "lastBenchmark", now)
-		settings := map[string]any{"at": now.Format(time.DateTime), "judge": a.judge, "repeats": 1, "agent": true, "tasks": tasks}
+		settings := map[string]any{"at": now.Format(time.DateTime), "judge": g.Judge, "grading": g, "repeats": 1, "agent": true, "tasks": tasks}
 		var err error
 		if runID, err = a.store.StartRun(ctx, RunQuality, summary(0), settings); err != nil {
 			return err
 		}
-		a.save(ctx, "benchRun", benchRun{RunID: runID, Started: now, Tasks: a.cfg.Tasks})
+		a.save(ctx, "benchRun", benchRun{RunID: runID, Started: now, Tasks: a.cfg.Tasks, Grader: g.Judge})
 	}
 
 	var kept []QualityResult
@@ -529,7 +532,7 @@ func (a *Agent) benchmark(ctx context.Context) error {
 			kept = append(kept, r)
 		}
 	}
-	_, fresh := a.engine.Run(ctx, models, a.cfg.Tasks, agentWorkers, 1, kept, func(ev string, data any) {
+	_, fresh := a.engine.Run(ctx, g, models, a.cfg.Tasks, agentWorkers, 1, kept, func(ev string, data any) {
 		switch ev {
 		case "phase":
 			if m, ok := data.(map[string]any); ok {
@@ -563,8 +566,11 @@ func (a *Agent) benchmark(ctx context.Context) error {
 		return errors.New("no model could be ranked")
 	}
 	keep := context.WithoutCancel(ctx)
-	a.save(keep, "ranking", Ranking{At: time.Now(), RunID: runID, Partial: status != StatusDone, TotalTasks: len(tasks), Answers: len(all), Scores: scores})
+	a.save(keep, "ranking", Ranking{At: time.Now(), RunID: runID, Partial: status != StatusDone, TotalTasks: len(tasks), Answers: len(all), Scores: scores, Grading: g})
 	reason := "weekly benchmark"
+	if g.Mode != GradeJudge {
+		reason += " (" + gradingLabel(g) + ")"
+	}
 	if status != StatusDone {
 		reason = fmt.Sprintf("partial benchmark (%d answers)", len(all))
 	}

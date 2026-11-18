@@ -72,12 +72,32 @@ type Engine struct {
 	runner    *Runner
 	store     *Store
 	judge     string
+	backups   []string
 	tasks     []Task
 }
 
 // NewEngine wires the quality benchmark together.
-func NewEngine(p *Providers, r *Runner, s *Store, judge string, tasks []Task) *Engine {
-	return &Engine{providers: p, runner: r, store: s, judge: judge, tasks: tasks}
+func NewEngine(p *Providers, r *Runner, s *Store, judge string, backups []string, tasks []Task) *Engine {
+	return &Engine{providers: p, runner: r, store: s, judge: judge, backups: backups, tasks: tasks}
+}
+
+// Judge is the configured judge, whose answers are the reference and the baseline.
+func (e *Engine) Judge() string { return e.judge }
+
+// RunTasks returns the tasks a run can grade: all selected tasks, or only the machine-checked ones (hidden
+// tests or mutation tests) when no model can judge.
+func (e *Engine) RunTasks(ids []string, g Grading) []Task {
+	tasks := e.SelectTasks(ids)
+	if g.Mode != GradeTests {
+		return tasks
+	}
+	var out []Task
+	for _, t := range tasks {
+		if t.Kind == KindCode || t.Kind == KindTestWrite {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // TryLock reserves the engine for one quality run at a time, manual or scheduled.
@@ -89,9 +109,10 @@ func (e *Engine) Unlock() { e.busy.Store(false) }
 // Run grades every model on every selected task repeats times and reports progress through emit; every
 // result is passed to emit as soon as it is graded. Answers already graded in done are skipped, so a stopped run
 // can be resumed. It returns the tasks that had a reference answer and the newly graded results.
-// The judge model answers each task once, because its answer is the cached reference.
-func (e *Engine) Run(ctx context.Context, models, taskIDs []string, workers, repeats int, done []QualityResult, emit func(string, any)) ([]Task, []QualityResult) {
-	tasks := e.SelectTasks(taskIDs)
+// The configured judge answers each task once, because its answer is the cached reference; while it is
+// unavailable its cached answers still serve as the baseline, and g.Judge grades instead.
+func (e *Engine) Run(ctx context.Context, g Grading, models, taskIDs []string, workers, repeats int, done []QualityResult, emit func(string, any)) ([]Task, []QualityResult) {
+	tasks := e.RunTasks(taskIDs, g)
 	graded := map[string]bool{}
 	for _, r := range done {
 		if r.OK && r.Score != nil {
@@ -100,9 +121,11 @@ func (e *Engine) Run(ctx context.Context, models, taskIDs []string, workers, rep
 	}
 	emit("phase", map[string]any{"phase": "reference", "total": len(tasks)})
 	refs := make([]*Reference, len(tasks))
+	failed := make([]bool, len(tasks))
 	pool(ctx, len(tasks), workers, func(i int) {
-		ref, err := e.reference(ctx, tasks[i])
+		ref, err := e.reference(ctx, tasks[i], g)
 		if err != nil {
+			failed[i] = true
 			emit("warn", map[string]string{"message": fmt.Sprintf("reference for %s failed: %v", tasks[i].ID, err)})
 			return
 		}
@@ -112,7 +135,7 @@ func (e *Engine) Run(ctx context.Context, models, taskIDs []string, workers, rep
 	var ready []Task
 	byTask := map[string]*Reference{}
 	for i, t := range tasks {
-		if refs[i] != nil {
+		if !failed[i] && (refs[i] != nil || g.Mode == GradeTests) {
 			ready = append(ready, t)
 			byTask[t.ID] = refs[i]
 		}
@@ -124,9 +147,13 @@ func (e *Engine) Run(ctx context.Context, models, taskIDs []string, workers, rep
 	}
 	var cells []cell
 	for _, t := range ready {
+		ref := byTask[t.ID]
 		for _, m := range models {
 			n := max(repeats, 1)
 			if m == e.judge {
+				if ref == nil || ref.Model != e.judge {
+					continue
+				}
 				n = 1
 			}
 			for rep := 0; rep < n; rep++ {
@@ -141,7 +168,7 @@ func (e *Engine) Run(ctx context.Context, models, taskIDs []string, workers, rep
 	var mu sync.Mutex
 	results := make([]QualityResult, 0, len(cells))
 	pool(ctx, len(cells), workers, func(i int) {
-		r := e.evaluate(ctx, cells[i].model, cells[i].task, byTask[cells[i].task.ID])
+		r := e.evaluate(ctx, g, cells[i].model, cells[i].task, byTask[cells[i].task.ID])
 		if ctx.Err() != nil {
 			return
 		}
@@ -172,27 +199,36 @@ func (e *Engine) SelectTasks(ids []string) []Task {
 	return out
 }
 
-func (e *Engine) reference(ctx context.Context, t Task) (*Reference, error) {
+// reference returns the configured judge's cached answer to a task. Without one, the judge writes it; a backup
+// judge writes a reference that is used for this run only; a tests-only run goes without (nil, nil).
+func (e *Engine) reference(ctx context.Context, t Task, g Grading) (*Reference, error) {
 	sum := sha256.Sum256([]byte(e.judge + t.FullPrompt()))
 	hash := hex.EncodeToString(sum[:8])
 	if ref, err := e.store.Reference(ctx, t.ID); err == nil && ref.Hash == hash {
+		ref.Model = e.judge
 		return ref, nil
 	}
-	a, err := e.providers.Chat(ctx, e.judge, "", t.FullPrompt(), referenceTokens)
+	if g.Mode == GradeTests {
+		return nil, nil
+	}
+	a, err := e.providers.Chat(ctx, g.Judge, "", t.FullPrompt(), referenceTokens)
 	if err != nil {
 		return nil, err
 	}
-	ref := &Reference{TaskID: t.ID, Hash: hash, Content: a.Content, Secs: a.Secs, Tokens: a.Tokens}
+	ref := &Reference{TaskID: t.ID, Hash: hash, Content: a.Content, Secs: a.Secs, Tokens: a.Tokens, Model: g.Judge}
+	if g.Judge != e.judge {
+		return ref, nil
+	}
 	if err := e.store.SaveReference(ctx, ref); err != nil {
 		return nil, err
 	}
 	return ref, nil
 }
 
-func (e *Engine) evaluate(ctx context.Context, model string, t Task, ref *Reference) QualityResult {
+func (e *Engine) evaluate(ctx context.Context, g Grading, model string, t Task, ref *Reference) QualityResult {
 	r := QualityResult{Model: model, Task: t.ID, Kind: t.Kind}
 	var a Answer
-	if model == e.judge {
+	if ref != nil && model == ref.Model {
 		a = Answer{Content: ref.Content, Secs: ref.Secs, Tokens: ref.Tokens}
 	} else {
 		var err error
@@ -203,7 +239,9 @@ func (e *Engine) evaluate(ctx context.Context, model string, t Task, ref *Refere
 	}
 	r.OK, r.Answer, r.Secs, r.Tokens = true, a.Content, a.Secs, a.Tokens
 	r.Tests = e.runTests(ctx, t, a.Content)
-	r.Judge = e.grade(ctx, t, ref.Content, a.Content, r.Tests)
+	if g.Judge != "" && ref != nil {
+		r.Judge = e.grade(ctx, g.Judge, t, ref.Content, a.Content, r.Tests)
+	}
 	r.Score = combine(r.Tests, r.Judge)
 	return r
 }
@@ -273,7 +311,7 @@ func (e *Engine) runMutationTests(ctx context.Context, t Task, code string) *Tes
 
 var reJSONObject = regexp.MustCompile(`(?s)\{.*\}`)
 
-func (e *Engine) grade(ctx context.Context, t Task, reference, answer string, tests *TestResult) *Verdict {
+func (e *Engine) grade(ctx context.Context, judge string, t Task, reference, answer string, tests *TestResult) *Verdict {
 	parts := []string{
 		"<task>\n" + t.FullPrompt() + "\n</task>",
 		"<checklist>\n- " + strings.Join(t.Rubric, "\n- ") + "\n</checklist>",
@@ -289,7 +327,7 @@ func (e *Engine) grade(ctx context.Context, t Task, reference, answer string, te
 	}
 	last := ""
 	for attempt := 0; attempt < 2; attempt++ {
-		a, err := e.providers.Chat(ctx, e.judge, judgeSystem, strings.Join(parts, "\n\n"), judgeTokens)
+		a, err := e.providers.Chat(ctx, judge, judgeSystem, strings.Join(parts, "\n\n"), judgeTokens)
 		if err != nil {
 			last = err.Error()
 			continue
