@@ -1,0 +1,16 @@
+package solution
+import "container/list"
+type entry struct { k string; v int }
+type LRU struct { cap int; ll *list.List; m map[string]*list.Element }
+func NewLRU(capacity int) *LRU { return &LRU{cap: capacity, ll: list.New(), m: map[string]*list.Element{}} }
+func (c *LRU) Get(key string) (int, bool) {
+	if e, ok := c.m[key]; ok { c.ll.MoveToFront(e); return e.Value.(*entry).v, true }
+	return 0, false
+}
+func (c *LRU) Put(key string, value int) {
+	if c.cap <= 0 { return }
+	if e, ok := c.m[key]; ok { e.Value.(*entry).v = value; c.ll.MoveToFront(e); return }
+	c.m[key] = c.ll.PushFront(&entry{key, value})
+	if c.ll.Len() > c.cap { b := c.ll.Back(); c.ll.Remove(b); delete(c.m, b.Value.(*entry).k) }
+}
+func (c *LRU) Len() int { return c.ll.Len() }

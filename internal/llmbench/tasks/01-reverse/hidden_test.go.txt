@@ -1,0 +1,6 @@
+package solution
+import "testing"
+func TestReverseASCII(t *testing.T) { if g := Reverse("abc"); g != "cba" { t.Fatalf("got %q", g) } }
+func TestReverseEmpty(t *testing.T) { if g := Reverse(""); g != "" { t.Fatalf("got %q", g) }; if g := Reverse("a"); g != "a" { t.Fatalf("got %q", g) } }
+func TestReversePersian(t *testing.T) { if g := Reverse("سلام"); g != "مالس" { t.Fatalf("got %q", g) } }
+func TestReverseEmoji(t *testing.T) { if g := Reverse("😀ab"); g != "ba😀" { t.Fatalf("got %q", g) }; if g := Reverse("héllo"); g != "olléh" { t.Fatalf("got %q", g) } }

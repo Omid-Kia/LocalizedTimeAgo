@@ -1,0 +1,12 @@
+{
+  "id": "08-retry",
+  "title": "Retry with backoff",
+  "kind": "code",
+  "prompt": "Write in Go:\n\n```go\nvar ErrPermanent = errors.New(\"permanent\")\nfunc Retry(ctx context.Context, attempts int, base time.Duration, fn func(ctx context.Context) error) error\n```\n\n- Call fn up to `attempts` times; return nil as soon as it succeeds.\n- Between attempts wait base, then 2*base, then 4*base, \u2026 (exponential backoff, no jitter).\n- If fn returns an error for which errors.Is(err, ErrPermanent) is true, stop immediately and return that error.\n- If ctx is cancelled (including while waiting), return ctx.Err() promptly.\n- After all attempts fail, return the last error from fn.\nInclude the ErrPermanent declaration in your file.",
+  "rubric": [
+    "Exponential backoff with correct timing",
+    "Stops on ErrPermanent using errors.Is",
+    "Respects context cancellation during the wait (select on ctx.Done and a timer)",
+    "Returns the last error after exhausting attempts; no timer leaks"
+  ]
+}

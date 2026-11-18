@@ -1,0 +1,12 @@
+{
+  "id": "10-fix-race",
+  "title": "Fix concurrency bug",
+  "kind": "code",
+  "prompt": "This Go type is used from many goroutines and crashes with \"concurrent map writes\". Make it safe for concurrent use. Snapshot must return a copy that callers can modify without affecting Stats. Keep the same API and return the complete file.\n\n```go\ntype Stats struct {\n\tcounts map[string]int\n}\n\nfunc NewStats() *Stats { return &Stats{counts: map[string]int{}} }\nfunc (s *Stats) Inc(key string)            { s.counts[key]++ }\nfunc (s *Stats) Get(key string) int        { return s.counts[key] }\nfunc (s *Stats) Snapshot() map[string]int { return s.counts }\n```",
+  "rubric": [
+    "Protects the map with a mutex (RWMutex for reads is a plus)",
+    "Snapshot returns a copy made under the lock",
+    "No lock copying / pointer receivers preserved",
+    "Explains the race briefly"
+  ]
+}

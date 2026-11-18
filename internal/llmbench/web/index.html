@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM Bench</title>
+<style>
+:root {
+  --page: #f9f9f7; --surface: #fcfcfb; --surface-2: #f0efec; --border: #e2e1dc;
+  --ink: #0b0b0b; --ink-2: #52514e; --ink-3: #7a7974;
+  --bar: #2a78d6; --bar-hover: #1c5cab; --track: #f0efec;
+  --good: #0ca30c; --warn: #fab219; --crit: #d03b3b;
+  --accent: #2a78d6; --accent-ink: #fff;
+  --q1: #e4eefa; --q2: #9ec5f4; --q3: #5598e7; --q4: #256abf; --q5: #104281;
+  --q1-ink: #0b0b0b; --q2-ink: #0b0b0b; --q3-ink: #fff; --q4-ink: #fff; --q5-ink: #fff;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --page: #0d0d0d; --surface: #1a1a19; --surface-2: #232321; --border: #33332f;
+    --ink: #f0efec; --ink-2: #c3c2b7; --ink-3: #8f8e86;
+    --bar: #3987e5; --bar-hover: #6da7ec; --track: #2a2a27;
+    --good: #0ca30c; --warn: #fab219; --crit: #e66767;
+    --accent: #3987e5; --accent-ink: #fff;
+    --q1: #1d2a3a; --q2: #184f95; --q3: #256abf; --q4: #5598e7; --q5: #9ec5f4;
+    --q1-ink: #c3c2b7; --q2-ink: #f0efec; --q3-ink: #fff; --q4-ink: #0b0b0b; --q5-ink: #0b0b0b;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 14px/1.45 ui-sans-serif, -apple-system, "SF Pro Text", "Segoe UI", sans-serif; }
+header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+header .meta { color: var(--ink-3); font-size: 12px; font-family: ui-monospace, Menlo, monospace; margin-left: auto; }
+.layout { display: grid; grid-template-columns: 320px 1fr; min-height: calc(100vh - 56px); }
+aside { border-right: 1px solid var(--border); padding: 16px; display: flex; flex-direction: column; gap: 14px; background: var(--surface); }
+main { padding: 20px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.ctl { display: flex; flex-direction: column; gap: 14px; }
+label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-2); }
+input, textarea, select, button { font: inherit; color: inherit; }
+input[type=text], input[type=number], textarea, select {
+  background: var(--page); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; width: 100%; }
+textarea { min-height: 70px; resize: vertical; font-size: 13px; }
+.row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.list { border: 1px solid var(--border); border-radius: 8px; overflow: auto; max-height: 34vh; background: var(--page); }
+.group { padding: 6px 8px 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3);
+  display: flex; justify-content: space-between; position: sticky; top: 0; background: var(--page); }
+.group button { border: 0; background: none; color: var(--accent); cursor: pointer; font-size: 11px; padding: 0; }
+.m { display: flex; gap: 8px; align-items: center; padding: 3px 10px; font-size: 13px; cursor: pointer; }
+.m:hover { background: var(--surface-2); }
+.m span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m .kind { margin-left: auto; font-size: 11px; color: var(--ink-3); }
+.links { display: flex; gap: 10px; font-size: 12px; align-items: center; }
+.links button { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0; }
+.check { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--ink-2); }
+.btn { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 8px; padding: 9px 14px; font-weight: 600; cursor: pointer; }
+.btn:disabled { opacity: .5; cursor: default; }
+.note { font-size: 12px; color: var(--ink-3); }
+.tabs { display: inline-flex; background: var(--surface-2); border-radius: 8px; padding: 2px; }
+.tabs button, .seg button { border: 0; background: none; padding: 5px 12px; border-radius: 6px; cursor: pointer; font-size: 13px; color: var(--ink-2); }
+.tabs button.on, .seg button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.seg { display: inline-flex; background: var(--surface-2); border-radius: 8px; padding: 2px; }
+.seg button { font-size: 12px; padding: 5px 10px; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.tile .k { font-size: 12px; color: var(--ink-2); }
+.tile .v { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.tile .s { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; min-width: 0; }
+.card h2 { font-size: 14px; margin: 0; font-weight: 650; }
+.card .sub { font-size: 12px; color: var(--ink-3); margin: 2px 0 12px; }
+.chead { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.progress { height: 4px; background: var(--track); border-radius: 2px; overflow: hidden; }
+.progress div { height: 100%; width: 0; background: var(--bar); transition: width .3s; }
+.status { font-size: 12px; color: var(--ink-2); display: flex; justify-content: space-between; margin-top: 6px; gap: 12px; }
+.bars { display: grid; grid-template-columns: minmax(120px, 260px) 1fr 70px; column-gap: 10px; row-gap: 2px; align-items: center; }
+.bars .lbl { font-size: 12px; color: var(--ink-2); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bars .lbl.ref { color: var(--ink); font-weight: 600; }
+.bars .hit { height: 20px; display: flex; align-items: center; position: relative; }
+.bars .bar { height: 14px; background: var(--bar); border-radius: 0 4px 4px 0; min-width: 2px; transition: width .35s; }
+.bars .hit:hover .bar { background: var(--bar-hover); }
+.bars .refline { position: absolute; top: 0; bottom: 0; border-left: 1.5px dashed var(--ink-3); }
+.bars .val { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink); }
+.empty { color: var(--ink-3); font-size: 13px; padding: 24px 0; text-align: center; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+#tbl td:last-child, #tbl th:last-child { text-align: left; white-space: normal; }
+th { color: var(--ink-2); font-weight: 550; cursor: pointer; user-select: none; font-size: 12px; }
+th.sorted::after { content: " ▾"; } th.sorted.asc::after { content: " ▴"; }
+td { font-variant-numeric: tabular-nums; }
+.badge { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.err { color: var(--ink-2); font-size: 12px; max-width: 420px; overflow-wrap: anywhere; }
+.heat { border-collapse: separate; border-spacing: 2px; width: auto; }
+.heat th { font-size: 11px; padding: 2px 4px; text-align: center; cursor: help; border: 0; font-weight: 500; }
+.heat th.mh { text-align: right; cursor: default; max-width: 240px; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); font-size: 12px; padding-right: 8px; }
+.heat td { width: 38px; height: 28px; text-align: center; font-size: 12px; border-radius: 4px; cursor: pointer; padding: 0; border: 0; }
+.heat td.sel { outline: 2px solid var(--ink); outline-offset: 1px; }
+.heat td.na { background: repeating-linear-gradient(45deg, var(--surface-2) 0 4px, transparent 4px 8px); color: var(--ink-3); }
+.heat td.avg { background: none; font-weight: 650; color: var(--ink); cursor: default; width: 52px; }
+.legend { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--ink-2); margin-top: 10px; flex-wrap: wrap; }
+.legend span.sw { width: 18px; height: 12px; border-radius: 3px; display: inline-block; vertical-align: -2px; margin-right: 4px; }
+#scatter svg { display: block; width: 100%; }
+#scatter text { fill: var(--ink-2); font-size: 11px; }
+#scatter .grid { stroke: var(--border); }
+#scatter .pt { fill: var(--bar); stroke: var(--surface); stroke-width: 2; cursor: default; }
+#scatter .pt.ref { fill: var(--ink); }
+#scatter .pt:hover { fill: var(--bar-hover); }
+.detail h3 { margin: 0 0 2px; font-size: 14px; }
+.kv { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; margin: 10px 0; }
+.kv b { font-variant-numeric: tabular-nums; }
+.cl { list-style: none; margin: 6px 0 10px; padding: 0; font-size: 13px; }
+.cl li { padding: 2px 0; display: flex; gap: 8px; }
+.cl .ic { width: 18px; flex: none; font-weight: 700; }
+.cl .yes { color: var(--good); } .cl .partial { color: var(--warn); } .cl .no { color: var(--crit); }
+pre { background: var(--page); border: 1px solid var(--border); border-radius: 8px; padding: 10px; overflow: auto; max-height: 420px;
+  font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: var(--ink-2); }
+.reason { font-size: 13px; color: var(--ink); background: var(--surface-2); border-radius: 8px; padding: 10px 12px; }
+#tip { position: fixed; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.15); display: none; z-index: 10; min-width: 180px; max-width: 320px; }
+#tip b { display: block; margin-bottom: 4px; font-size: 12px; }
+#tip .r { display: flex; justify-content: space-between; gap: 16px; color: var(--ink-2); }
+#tip .r span:last-child { color: var(--ink); font-variant-numeric: tabular-nums; }
+.hidden { display: none !important; }
+@media (max-width: 860px) {
+  .layout { grid-template-columns: 1fr; }
+  aside { border-right: 0; border-bottom: 1px solid var(--border); }
+  .tiles { grid-template-columns: repeat(2, 1fr); }
+  .bars { grid-template-columns: minmax(90px, 140px) 1fr 56px; }
+  main { padding: 16px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>LLM Bench</h1>
+  <div class="tabs" id="tabs"><button data-v="speed" class="on">Speed</button><button data-v="quality">Quality</button></div>
+  <span class="meta" id="base">connecting…</span>
+</header>
+<div class="layout">
+  <aside>
+    <label class="f">Models
+      <input type="text" id="q" placeholder="Filter, e.g. glm, kimi, deepseek">
+    </label>
+    <div class="links">
+      <button id="selVisible">Select visible</button>
+      <button id="selNone">Clear</button>
+      <span id="selCount" style="margin-left:auto;color:var(--ink-3)">0 selected</span>
+    </div>
+    <div class="list" id="models"></div>
+
+    <div class="ctl" id="speedCtl">
+      <div class="row3">
+        <label class="f">Runs/model<input type="number" id="runs" value="2" min="1" max="20"></label>
+        <label class="f">Parallel<input type="number" id="conc" value="6" min="1" max="16"></label>
+        <label class="f">Max tokens<input type="number" id="maxt" value="400" min="16" max="8000"></label>
+      </div>
+      <label class="f">Prompt<textarea id="prompt"></textarea></label>
+      <button class="btn" id="run" disabled>Run speed benchmark</button>
+      <label class="f">Past speed runs<select id="hist"><option value="">—</option></select></label>
+    </div>
+
+    <div class="ctl hidden" id="qualityCtl">
+      <div>
+        <div class="links"><span style="font-size:12px;color:var(--ink-2)">Tasks</span>
+          <button id="tAll" style="margin-left:auto">All</button><button id="tNone">None</button></div>
+        <div class="list" id="tasks" style="max-height:26vh;margin-top:4px"></div>
+      </div>
+      <label class="check"><input type="checkbox" id="baseline" checked> Include Opus as baseline (reuses its reference answers)</label>
+      <label class="f">Parallel requests<input type="number" id="qworkers" value="6" min="1" max="24"></label>
+      <div class="note" id="qcost">Pick models and tasks.</div>
+      <button class="btn" id="qrun" disabled>Run quality benchmark</button>
+      <label class="f">Past quality runs<select id="qhist"><option value="">—</option></select></label>
+    </div>
+  </aside>
+
+  <main id="speedView">
+    <div>
+      <div class="progress"><div id="prog"></div></div>
+      <div class="status"><span id="stat">Pick models and run.</span><span id="elapsed"></span></div>
+    </div>
+    <div class="tiles">
+      <div class="tile"><div class="k">Succeeded</div><div class="v" id="tOk">–</div><div class="s" id="tOkS">&nbsp;</div></div>
+      <div class="tile"><div class="k">Fastest first token</div><div class="v" id="tTtft">–</div><div class="s" id="tTtftS">&nbsp;</div></div>
+      <div class="tile"><div class="k">Highest throughput</div><div class="v" id="tTps">–</div><div class="s" id="tTpsS">&nbsp;</div></div>
+      <div class="tile"><div class="k">Fastest full answer</div><div class="v" id="tTot">–</div><div class="s" id="tTotS">&nbsp;</div></div>
+    </div>
+    <div class="card">
+      <div class="chead">
+        <div><h2 id="chartTitle">Throughput by model</h2><div class="sub" id="chartSub">Output tokens ÷ total time. Higher is better.</div></div>
+        <div class="seg" id="metric">
+          <button data-m="tps" class="on">Tokens/s</button><button data-m="ttft">First token</button><button data-m="total">Total time</button>
+        </div>
+      </div>
+      <div class="bars" id="bars"></div>
+      <div class="empty" id="barsEmpty">No results yet.</div>
+    </div>
+    <div class="card">
+      <h2>All results</h2><div class="sub">Averaged over successful runs. Click a header to sort.</div>
+      <div style="overflow-x:auto"><table id="tbl"><thead><tr>
+        <th data-k="model">Model</th><th data-k="succ">OK</th><th data-k="ttft">First token (s)</th>
+        <th data-k="total">Total (s)</th><th data-k="tokens">Tokens</th><th data-k="tps" class="sorted">Tokens/s</th><th data-k="err">Status</th>
+      </tr></thead><tbody></tbody></table></div>
+    </div>
+  </main>
+
+  <main id="qualityView" class="hidden">
+    <div>
+      <div class="progress"><div id="qprog"></div></div>
+      <div class="status"><span id="qstat">Pick models and tasks, then run. Opus 5.5 writes reference answers and judges every answer.</span><span id="qelapsed"></span></div>
+    </div>
+    <div class="tiles">
+      <div class="tile"><div class="k">Best model</div><div class="v" id="qBest">–</div><div class="s" id="qBestS">&nbsp;</div></div>
+      <div class="tile"><div class="k">Opus baseline</div><div class="v" id="qRef">–</div><div class="s" id="qRefS">&nbsp;</div></div>
+      <div class="tile"><div class="k">Hidden tests passed</div><div class="v" id="qTests">–</div><div class="s" id="qTestsS">&nbsp;</div></div>
+      <div class="tile"><div class="k">Answers graded</div><div class="v" id="qDone">–</div><div class="s" id="qDoneS">&nbsp;</div></div>
+    </div>
+    <div class="card">
+      <div class="chead">
+        <div><h2 id="qChartTitle">Quality score</h2><div class="sub" id="qChartSub">Average over tasks, as % of Opus 5.5's own score. Dashed line = Opus.</div></div>
+        <div class="seg" id="qmetric">
+          <button data-m="pct" class="on">% of Opus</button><button data-m="raw">Score 0–10</button><button data-m="tests">Tests passed</button>
+        </div>
+      </div>
+      <div class="bars" id="qbars"></div>
+      <div class="empty" id="qbarsEmpty">No results yet.</div>
+    </div>
+    <div class="card">
+      <h2>Quality vs speed</h2>
+      <div class="sub">Quality from this run; tokens/s from the latest speed run of each model. Top right is best.</div>
+      <div id="scatter"></div>
+      <div class="empty hidden" id="scatterEmpty">Run a speed benchmark for these models to fill this chart.</div>
+    </div>
+    <div class="card">
+      <h2>Per task</h2><div class="sub">Score 0–10 per answer. Click a cell to see the answer, test output and the judge's reasoning.</div>
+      <div style="overflow-x:auto"><table class="heat" id="heat"></table></div>
+      <div class="legend" id="heatLegend"></div>
+    </div>
+    <div class="card detail hidden" id="detail"></div>
+  </main>
+</div>
+<div id="tip"></div>
+<script>
+const $ = (s) => document.querySelector(s);
+const API = location.pathname.replace(/\/+$/, "") + "/api";
+let _tok = null;
+{
+  const m = location.hash.match(/(?:^#|&)token=([^&]+)/);
+  if (m) {
+    _tok = decodeURIComponent(m[1]); try { localStorage.setItem("bench.token", _tok); } catch {}
+    history.replaceState(null, "", location.pathname + location.search + location.hash.replace(/(?:^#|&)token=[^&]+/, "").replace(/^&/, "#"));
+  }
+}
+function token() {
+  if (_tok == null) { try { _tok = localStorage.getItem("bench.token") || ""; } catch { _tok = ""; } }
+  return _tok;
+}
+function askToken(msg) {
+  const t = prompt(msg || "Access token for LLM Bench:"); if (t == null) throw new Error("access token required");
+  _tok = t.trim(); try { localStorage.setItem("bench.token", _tok); } catch {}
+}
+async function api(path, retry = true) {
+  if (!token()) askToken();
+  const r = await fetch(API + path, { headers: { "X-Bench-Token": token() } });
+  if (r.status === 401 && retry) { askToken("Access token was rejected. Enter it again:"); return api(path, false); }
+  if (r.status === 409) { alert((await r.json()).error); throw new Error("busy"); }
+  return r;
+}
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+                set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+const S = { view: "speed", models: [], selected: new Set(),
+  sp: { results: [], metric: "tps", sortK: "tps", sortAsc: false, es: null, t0: 0, total: 0 },
+  qa: { tasks: [], judge: "", selTasks: new Set(), results: [], runTasks: [], metric: "pct", es: null, t0: 0, total: 0, sel: null, speed: {} } };
+
+/* ---------- shared: tabs, models, tooltip ---------- */
+function setView(v) {
+  S.view = v; store.set("bench.view", v);
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+  $("#speedView").classList.toggle("hidden", v !== "speed"); $("#speedCtl").classList.toggle("hidden", v !== "speed");
+  $("#qualityView").classList.toggle("hidden", v !== "quality"); $("#qualityCtl").classList.toggle("hidden", v !== "quality");
+  if (v === "quality") renderQuality();
+}
+function groupOf(id) { const [prov, rest = ""] = id.split(/:(.*)/s); const p = rest.split("/"); const v = p.length > 2 ? p[1] : p.length === 2 ? p[0] : "other"; return prov + " · " + v; }
+function renderModels() {
+  const q = $("#q").value.trim().toLowerCase(); const box = $("#models"); box.innerHTML = ""; const groups = {};
+  S.models.filter((m) => m.toLowerCase().includes(q)).forEach((m) => (groups[groupOf(m)] ||= []).push(m));
+  for (const [g, ms] of Object.entries(groups)) {
+    const h = document.createElement("div"); h.className = "group";
+    h.innerHTML = `<span>${esc(g)} · ${ms.length}</span><button>toggle</button>`;
+    h.querySelector("button").onclick = () => { const all = ms.every((m) => S.selected.has(m)); ms.forEach((m) => all ? S.selected.delete(m) : S.selected.add(m)); renderModels(); };
+    box.appendChild(h);
+    ms.forEach((m) => {
+      const l = document.createElement("label"); l.className = "m"; l.title = m;
+      l.innerHTML = `<input type="checkbox" ${S.selected.has(m) ? "checked" : ""}><span>${esc(m)}</span>`;
+      l.querySelector("input").onchange = (e) => { e.target.checked ? S.selected.add(m) : S.selected.delete(m); updateSel(); };
+      box.appendChild(l);
+    });
+  }
+  updateSel();
+}
+function updateSel() {
+  $("#selCount").textContent = `${S.selected.size} selected`;
+  $("#run").disabled = !S.selected.size || !!S.sp.es;
+  $("#qrun").disabled = !S.selected.size || !S.qa.selTasks.size || !!S.qa.es;
+  store.set("bench.sel", JSON.stringify([...S.selected]));
+  const m = [...S.selected].filter((x) => x !== S.qa.judge).length + ($("#baseline").checked ? 1 : 0), t = S.qa.selTasks.size;
+  const cand = [...S.selected].filter((x) => x !== S.qa.judge).length;
+  $("#qcost").textContent = t ? `${m * t} answers to grade · ≈${cand * t} candidate calls + ${m * t} Opus judge calls (+ up to ${t} Opus reference calls, cached after the first run)` : "Pick at least one task.";
+}
+function tip(e, html) {
+  const t = $("#tip"); t.innerHTML = html; t.style.display = "block";
+  t.style.left = Math.min(e.clientX + 14, innerWidth - t.offsetWidth - 8) + "px";
+  t.style.top = Math.min(e.clientY + 14, innerHeight - t.offsetHeight - 8) + "px";
+}
+function hideTip() { $("#tip").style.display = "none"; }
+const row = (k, v) => `<div class="r"><span>${k}</span><span>${v}</span></div>`;
+function drawBars(el, emptyEl, rows, fmt, onTip, refVal) {
+  const max = Math.max(...rows.map((r) => r.v), refVal || 0, 1e-9);
+  el.innerHTML = ""; emptyEl.style.display = rows.length ? "none" : "block";
+  rows.forEach((r) => {
+    const lbl = document.createElement("div"); lbl.className = "lbl" + (r.ref ? " ref" : ""); lbl.textContent = r.label; lbl.title = r.label;
+    const hit = document.createElement("div"); hit.className = "hit";
+    hit.innerHTML = `<div class="bar" style="width:${(r.v / max) * 100}%;${r.ref ? "background:var(--ink-3)" : ""}"></div>` +
+      (refVal ? `<div class="refline" style="left:${(refVal / max) * 100}%"></div>` : "");
+    const val = document.createElement("div"); val.className = "val"; val.textContent = fmt(r.v);
+    for (const x of [lbl, hit, val]) { x.onmousemove = (e) => tip(e, onTip(r)); x.onmouseleave = hideTip; }
+    el.append(lbl, hit, val);
+  });
+}
+
+/* ---------- speed ---------- */
+const METRICS = {
+  tps: { title: "Throughput by model", sub: "Output tokens ÷ total time. Higher is better.", fmt: (v) => v.toFixed(1), better: "high" },
+  ttft: { title: "Time to first token", sub: "Seconds until the first token (incl. reasoning). Lower is better.", fmt: (v) => v.toFixed(2) + "s", better: "low" },
+  total: { title: "Total response time", sub: "Seconds for the full answer. Lower is better.", fmt: (v) => v.toFixed(2) + "s", better: "low" },
+};
+function renderSpeed() {
+  const sp = S.sp, ok = sp.results.filter((r) => r.ok);
+  const best = (k, low) => ok.length ? ok.reduce((a, b) => (low ? b[k] < a[k] : b[k] > a[k]) ? b : a) : null;
+  const set = (id, v, s) => { $(id).textContent = v; $(id + "S").textContent = s || " "; };
+  set("#tOk", sp.results.length ? `${ok.length}/${sp.results.length}` : "–", sp.results.length - ok.length ? `${sp.results.length - ok.length} failed` : "");
+  const bt = best("ttft", true), bp = best("tps", false), bo = best("total", true);
+  set("#tTtft", bt ? bt.ttft.toFixed(2) + "s" : "–", bt?.model);
+  set("#tTps", bp ? bp.tps.toFixed(1) : "–", bp ? bp.model + " · tok/s" : "");
+  set("#tTot", bo ? bo.total.toFixed(2) + "s" : "–", bo?.model);
+  const M = METRICS[sp.metric]; $("#chartTitle").textContent = M.title; $("#chartSub").textContent = M.sub;
+  const rows = ok.map((r) => ({ label: r.model, v: r[sp.metric], r })).sort((a, b) => M.better === "high" ? b.v - a.v : a.v - b.v);
+  drawBars($("#bars"), $("#barsEmpty"), rows, M.fmt, ({ r }) => `<b>${esc(r.model)}</b>` + row("Tokens/s", r.tps.toFixed(1)) +
+    row("First token", r.ttft.toFixed(2) + "s") + row("Total", r.total.toFixed(2) + "s") + row("Tokens", Math.round(r.tokens)) + row("Runs OK", `${r.succ}/${r.runs}`));
+  document.querySelectorAll("#tbl th").forEach((th) => { th.classList.toggle("sorted", th.dataset.k === sp.sortK); th.classList.toggle("asc", th.dataset.k === sp.sortK && sp.sortAsc); });
+  const k = sp.sortK, dir = sp.sortAsc ? 1 : -1;
+  const sorted = [...sp.results].sort((a, b) => { if (a.ok !== b.ok) return a.ok ? -1 : 1; const x = a[k] ?? "", y = b[k] ?? ""; return (typeof x === "string" ? x.localeCompare(y) : x - y) * dir; });
+  $("#tbl tbody").innerHTML = sorted.map((r) => r.ok ? `
+    <tr><td>${esc(r.model)}</td><td>${r.succ}/${r.runs}</td><td>${r.ttft.toFixed(2)}</td><td>${r.total.toFixed(2)}</td>
+    <td>${Math.round(r.tokens)}</td><td>${r.tps.toFixed(1)}</td>
+    <td><span class="badge"><span class="dot" style="background:var(${r.succ === r.runs ? "--good" : "--warn"})"></span>${r.succ === r.runs ? "✓ OK" : "⚠ Partial"}</span></td></tr>` : `
+    <tr><td>${esc(r.model)}</td><td>0/${r.runs}</td><td>–</td><td>–</td><td>–</td><td>–</td>
+    <td><span class="badge"><span class="dot" style="background:var(--crit)"></span>✕ Failed</span><div class="err">${esc(r.err)}</div></td></tr>`).join("");
+}
+function startSpeed() {
+  const sp = S.sp; sp.results = []; renderSpeed();
+  const p = new URLSearchParams({ models: [...S.selected].join(","), runs: $("#runs").value, concurrency: $("#conc").value, max_tokens: $("#maxt").value, prompt: $("#prompt").value });
+  store.set("bench.prompt", $("#prompt").value);
+  sp.total = S.selected.size; sp.t0 = Date.now();
+  const es = new EventSource(API + "/run?" + p + "&token=" + encodeURIComponent(token())); sp.es = es; updateSel(); $("#run").textContent = "Running…";
+  const tick = setInterval(() => { $("#elapsed").textContent = ((Date.now() - sp.t0) / 1000).toFixed(0) + "s"; }, 500);
+  const progress = () => { $("#prog").style.width = (sp.results.length / sp.total) * 100 + "%"; $("#stat").textContent = `${sp.results.length} of ${sp.total} models done`; };
+  progress();
+  es.addEventListener("result", (e) => { sp.results.push(JSON.parse(e.data)); progress(); renderSpeed(); });
+  const finish = (msg) => { es.close(); sp.es = null; clearInterval(tick); $("#run").textContent = "Run speed benchmark"; updateSel(); if (msg) $("#stat").textContent = msg; };
+  es.addEventListener("done", (e) => { const id = JSON.parse(e.data).id; finish(`Done · ${sp.results.length} models · saved as ${id}`); loadSpeedHistory().then(() => { $("#hist").value = id; }); loadSpeedLatest(); });
+  es.onerror = () => finish(sp.results.length < sp.total ? "Connection lost — is server.py still running?" : null);
+}
+async function loadSpeedHistory() {
+  const h = await (await api("/history")).json();
+  $("#hist").innerHTML = `<option value="">—</option>` + h.map((x) => `<option value="${x.id}">${x.at} · ${x.count} models · ${x.runs} runs</option>`).join("");
+}
+async function openSpeedRun(id) {
+  const d = await (await api("/history/" + id)).json(); if (d.error) return;
+  $("#hist").value = id; S.sp.results = d.results; $("#prog").style.width = "100%";
+  $("#stat").textContent = `Viewing saved run ${d.at} · ${d.runs} runs · max ${d.max_tokens} tokens`; $("#elapsed").textContent = ""; renderSpeed();
+}
+async function loadSpeedLatest() { S.qa.speed = await (await api("/speed/latest")).json(); }
+
+/* ---------- quality ---------- */
+const bin = (s) => s == null ? 0 : s < 2 ? 1 : s < 4 ? 2 : s < 6 ? 3 : s < 8 ? 4 : 5;
+function renderTasks() {
+  const box = $("#tasks"); box.innerHTML = "";
+  S.qa.tasks.forEach((t) => {
+    const l = document.createElement("label"); l.className = "m"; l.title = t.title;
+    l.innerHTML = `<input type="checkbox" ${S.qa.selTasks.has(t.id) ? "checked" : ""}><span>${esc(t.id.slice(0, 2))} · ${esc(t.title)}</span><span class="kind">${t.kind === "judge" ? "judge" : "tests"}</span>`;
+    l.querySelector("input").onchange = (e) => { e.target.checked ? S.qa.selTasks.add(t.id) : S.qa.selTasks.delete(t.id); store.set("bench.tasks", JSON.stringify([...S.qa.selTasks])); updateSel(); };
+    box.appendChild(l);
+  });
+  updateSel();
+}
+function aggregate() {
+  const by = {};
+  for (const r of S.qa.results) {
+    const a = (by[r.model] ||= { model: r.model, n: 0, sum: 0, tp: 0, tt: 0, fails: 0, js: 0, jn: 0 });
+    if (!r.ok || r.score == null) { a.fails++; continue; } a.n++; a.sum += r.score;
+    if (r.tests) { a.tp += r.tests.passed; a.tt += r.tests.total; }
+    if (r.judge?.score != null) { a.js += r.judge.score; a.jn++; }
+  }
+  const out = Object.values(by).filter((a) => a.n).map((a) => ({ ...a, avg: a.sum / a.n, tests: a.tt ? a.tp / a.tt : null, javg: a.jn ? a.js / a.jn : null }));
+  const ref = out.find((a) => a.model === S.qa.judge);
+  out.forEach((a) => a.pct = ref && ref.avg > 0 ? (a.avg / ref.avg) * 100 : null);
+  return { rows: out, ref };
+}
+function renderQuality() {
+  const qa = S.qa, { rows, ref } = aggregate();
+  const set = (id, v, s) => { $(id).textContent = v; $(id + "S").textContent = s || " "; };
+  const cands = rows.filter((r) => r.model !== qa.judge).sort((a, b) => b.avg - a.avg);
+  const best = cands[0];
+  set("#qBest", best ? (best.pct != null ? best.pct.toFixed(0) + "%" : best.avg.toFixed(1)) : "–", best ? `${best.model} · ${best.avg.toFixed(2)}/10` : "");
+  set("#qRef", ref ? ref.avg.toFixed(2) : "–", ref ? "Opus 5.5 score /10 (self-judged)" : "baseline not included");
+  const tp = rows.reduce((s, r) => s + r.tp, 0), tt = rows.reduce((s, r) => s + r.tt, 0);
+  set("#qTests", tt ? Math.round((tp / tt) * 100) + "%" : "–", tt ? `${tp} of ${tt} hidden tests, all models` : "");
+  const fails = qa.results.filter((r) => !r.ok).length;
+  set("#qDone", qa.results.length ? `${qa.results.length}${qa.total ? "/" + qa.total : ""}` : "–", fails ? `${fails} failed on API errors (not counted in averages)` : "");
+
+  const M = qa.metric === "pct" && !ref ? "raw" : qa.metric;
+  const titles = { pct: ["Quality score", "Average over tasks, as % of Opus 5.5's own score. Dashed line = Opus."],
+    raw: ["Quality score", "Average 0–10 over tasks (code tasks: 60% hidden tests + 40% judge)."],
+    tests: ["Hidden tests passed", "Share of hidden Go tests passed across code tasks. Objective, no judge involved."] };
+  $("#qChartTitle").textContent = titles[M][0]; $("#qChartSub").textContent = titles[M][1];
+  const val = (r) => M === "pct" ? r.pct : M === "raw" ? r.avg : r.tests != null ? r.tests * 100 : null;
+  const brs = rows.filter((r) => val(r) != null).map((r) => ({ label: r.model === qa.judge ? r.model + " (reference)" : r.model, v: val(r), r, ref: r.model === qa.judge })).sort((a, b) => b.v - a.v);
+  const refVal = M === "pct" && ref ? 100 : M === "raw" && ref ? ref.avg : M === "tests" && ref?.tests != null ? ref.tests * 100 : null;
+  drawBars($("#qbars"), $("#qbarsEmpty"), brs, (v) => M === "raw" ? v.toFixed(2) : v.toFixed(0) + "%", ({ r }) =>
+    `<b>${esc(r.model)}</b>` + row("Score", r.avg.toFixed(2) + " / 10") + (r.pct != null ? row("vs Opus", r.pct.toFixed(0) + "%") : "") +
+    (r.tests != null ? row("Hidden tests", `${r.tp}/${r.tt}`) : "") + (r.javg != null ? row("Judge avg", r.javg.toFixed(2)) : "") +
+    row("Tasks graded", r.n) + (r.fails ? row("Not graded (API error)", r.fails) : ""), refVal);
+  renderScatter(rows);
+  renderHeat(rows);
+}
+function renderScatter(rows) {
+  const qa = S.qa, el = $("#scatter");
+  const pts = rows.filter((r) => qa.speed[r.model]).map((r) => ({ r, x: qa.speed[r.model].tps, y: r.pct ?? r.avg * 10 }));
+  $("#scatterEmpty").classList.toggle("hidden", pts.length > 0); el.classList.toggle("hidden", !pts.length);
+  if (!pts.length) return;
+  const W = Math.max(320, el.clientWidth || 600), H = 300, pad = { l: 44, r: 16, t: 12, b: 34 };
+  const xmax = Math.max(...pts.map((p) => p.x)) * 1.1, ymin = Math.min(0, ...pts.map((p) => p.y)), ymax = Math.max(100, ...pts.map((p) => p.y)) * 1.05;
+  const X = (v) => pad.l + (v / xmax) * (W - pad.l - pad.r), Y = (v) => H - pad.b - ((v - ymin) / (ymax - ymin)) * (H - pad.t - pad.b);
+  let g = "";
+  for (let i = 0; i <= 4; i++) { const yv = ymin + ((ymax - ymin) * i) / 4; g += `<line class="grid" x1="${pad.l}" x2="${W - pad.r}" y1="${Y(yv)}" y2="${Y(yv)}"/><text x="${pad.l - 6}" y="${Y(yv) + 4}" text-anchor="end">${yv.toFixed(0)}%</text>`; }
+  for (let i = 0; i <= 4; i++) { const xv = (xmax * i) / 4; g += `<text x="${X(xv)}" y="${H - pad.b + 16}" text-anchor="middle">${xv.toFixed(0)}</text>`; }
+  g += `<text x="${(W + pad.l) / 2}" y="${H - 4}" text-anchor="middle">tokens/s →</text>`;
+  const top = new Set([...pts].sort((a, b) => b.y - a.y).slice(0, 5).map((p) => p.r.model));
+  pts.forEach((p, i) => {
+    g += `<circle class="pt${p.r.model === qa.judge ? " ref" : ""}" data-i="${i}" cx="${X(p.x)}" cy="${Y(p.y)}" r="6"/>`;
+    if (top.has(p.r.model) || p.r.model === qa.judge) {
+      const name = p.r.model.split("/").pop(), right = X(p.x) > W - 140;
+      g += `<text x="${X(p.x) + (right ? -10 : 10)}" y="${Y(p.y) + 4}" text-anchor="${right ? "end" : "start"}" style="fill:var(--ink)">${esc(name)}</text>`;
+    }
+  });
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}">${g}</svg>`;
+  el.querySelectorAll(".pt").forEach((c) => {
+    const p = pts[c.dataset.i];
+    c.onmousemove = (e) => tip(e, `<b>${esc(p.r.model)}</b>` + row("Quality", p.r.pct != null ? p.r.pct.toFixed(0) + "% of Opus" : p.r.avg.toFixed(2) + "/10") + row("Tokens/s", p.x.toFixed(1)) + row("First token", qa.speed[p.r.model].ttft.toFixed(2) + "s"));
+    c.onmouseleave = hideTip;
+  });
+}
+function renderHeat(rows) {
+  const qa = S.qa, tasks = qa.runTasks.length ? qa.runTasks : qa.tasks.filter((t) => qa.selTasks.has(t.id));
+  const cell = {}; qa.results.forEach((r) => cell[r.model + "|" + r.task] = r);
+  const ms = [...rows].sort((a, b) => b.avg - a.avg);
+  if (!ms.length) { $("#heat").innerHTML = `<tr><td class="empty" style="width:auto;cursor:default">No results yet.</td></tr>`; $("#heatLegend").innerHTML = ""; return; }
+  let h = `<tr><th class="mh"></th>${tasks.map((t) => `<th data-t="${t.id}" title="${esc(t.title)}">${t.id.slice(0, 2)}</th>`).join("")}<th>avg</th></tr>`;
+  ms.forEach((m) => {
+    h += `<tr><th class="mh" title="${esc(m.model)}">${esc(m.model === qa.judge ? m.model + " ★" : m.model)}</th>`;
+    tasks.forEach((t) => {
+      const r = cell[m.model + "|" + t.id], key = m.model + "|" + t.id, sel = qa.sel === key ? " sel" : "";
+      if (!r) h += `<td class="na${sel}" title="pending">·</td>`;
+      else if (!r.ok || r.score == null) h += `<td class="na${sel}" data-k="${esc(key)}">✕</td>`;
+      else { const b = bin(r.score); h += `<td class="${sel.trim()}" data-k="${esc(key)}" style="background:var(--q${b});color:var(--q${b}-ink)">${r.score.toFixed(1)}</td>`; }
+    });
+    h += `<td class="avg">${m.avg.toFixed(1)}</td></tr>`;
+  });
+  $("#heat").innerHTML = h;
+  $("#heat").querySelectorAll("td[data-k]").forEach((td) => {
+    const r = cell[td.dataset.k];
+    td.onclick = () => { qa.sel = td.dataset.k; renderHeat(rows); showDetail(r); };
+    td.onmousemove = (e) => tip(e, `<b>${esc(r.model)}</b>${esc(qa.tasks.find((t) => t.id === r.task)?.title || r.task)}` +
+      (r.ok ? row("Score", r.score?.toFixed(2)) + (r.tests ? row("Tests", `${r.tests.passed}/${r.tests.total}`) : "") + row("Judge", r.judge?.score ?? "–") : row("Error", esc(r.err))));
+    td.onmouseleave = hideTip;
+  });
+  $("#heat").querySelectorAll("th[data-t]").forEach((th) => {
+    const t = qa.tasks.find((x) => x.id === th.dataset.t);
+    th.onmousemove = (e) => tip(e, `<b>${esc(t.id)} · ${esc(t.title)}</b>${t.kind === "judge" ? "Graded by judge only" : "Hidden tests + judge"}`); th.onmouseleave = hideTip;
+  });
+  $("#heatLegend").innerHTML = ["0–2", "2–4", "4–6", "6–8", "8–10"].map((l, i) => `<span><span class="sw" style="background:var(--q${i + 1})"></span>${l}</span>`).join("") +
+    `<span><span class="sw" style="background:repeating-linear-gradient(45deg,var(--surface-2) 0 3px,transparent 3px 6px);border:1px solid var(--border)"></span>failed / pending</span><span>★ reference model</span>`;
+}
+function showDetail(r) {
+  const qa = S.qa, t = qa.tasks.find((x) => x.id === r.task) || { title: r.task, rubric: [] }, d = $("#detail");
+  d.classList.remove("hidden");
+  if (!r.ok) { d.innerHTML = `<h3>${esc(r.model)} · ${esc(t.title)}</h3><div class="reason">✕ API error: ${esc(r.err)}</div>`; return; }
+  const j = r.judge || {}, icon = { yes: "✓", partial: "◐", no: "✕" };
+  const cl = (j.checklist || []).map((c) => { const m = String(c.met).toLowerCase(); const k = m === "true" ? "yes" : m === "false" ? "no" : m;
+    return `<li><span class="ic ${k}">${icon[k] || "?"}</span><span>${esc(c.item)}</span></li>`; }).join("");
+  d.innerHTML = `<h3>${esc(r.model)} · ${esc(t.id.slice(0, 2))} ${esc(t.title)}</h3>
+    <div class="kv"><span>Score <b>${r.score?.toFixed(2)}</b> / 10</span>
+      ${r.tests ? `<span>Hidden tests <b>${r.tests.passed}/${r.tests.total}</b></span>` : ""}
+      <span>Judge <b>${j.score ?? "–"}</b> / 10</span><span>Answer time <b>${(r.secs || 0).toFixed(1)}s</b></span><span>Tokens <b>${r.tokens ?? "–"}</b></span></div>
+    <div class="reason">${esc(j.reasoning || "")}</div>
+    <ul class="cl">${cl}</ul>
+    ${r.tests ? `<details open><summary>Test output</summary><pre>${esc(r.tests.output)}</pre></details>` : ""}
+    <details><summary>Answer</summary><pre>${esc(r.answer)}</pre></details>
+    <details><summary>Task prompt</summary><pre>${esc(t.prompt || "")}</pre></details>`;
+  d.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+function startQuality() {
+  const qa = S.qa; qa.results = []; qa.sel = null; $("#detail").classList.add("hidden");
+  qa.runTasks = qa.tasks.filter((t) => qa.selTasks.has(t.id)); renderQuality();
+  const p = new URLSearchParams({ models: [...S.selected].join(","), tasks: [...qa.selTasks].join(","), workers: $("#qworkers").value, baseline: $("#baseline").checked ? "1" : "0" });
+  qa.t0 = Date.now(); qa.total = 0;
+  const es = new EventSource(API + "/quality/run?" + p + "&token=" + encodeURIComponent(token())); qa.es = es; updateSel(); $("#qrun").textContent = "Running…";
+  const tick = setInterval(() => { $("#qelapsed").textContent = ((Date.now() - qa.t0) / 1000).toFixed(0) + "s"; }, 500);
+  $("#qstat").textContent = "Getting Opus reference answers…"; $("#qprog").style.width = "2%";
+  es.addEventListener("phase", (e) => { const d = JSON.parse(e.data);
+    if (d.phase === "evaluate") { qa.total = d.total; $("#qstat").textContent = `Answering and grading · 0 of ${d.total}`; }
+    else $("#qstat").textContent = `Getting Opus reference answers for ${d.total} tasks (cached after first run)…`; });
+  es.addEventListener("warn", (e) => { $("#qstat").textContent = "⚠ " + JSON.parse(e.data).message; });
+  es.addEventListener("result", (e) => { qa.results.push(JSON.parse(e.data));
+    $("#qprog").style.width = (qa.results.length / Math.max(qa.total, 1)) * 100 + "%";
+    $("#qstat").textContent = `Answering and grading · ${qa.results.length} of ${qa.total}`; renderQuality(); });
+  const finish = (msg) => { es.close(); qa.es = null; clearInterval(tick); $("#qrun").textContent = "Run quality benchmark"; updateSel(); if (msg) $("#qstat").textContent = msg; };
+  es.addEventListener("done", (e) => { const id = JSON.parse(e.data).id; finish(`Done · ${qa.results.length} answers graded · saved as ${id}`); loadQualityHistory().then(() => { $("#qhist").value = id; }); });
+  es.onerror = () => finish(qa.results.length < qa.total || !qa.total ? "Connection lost — the run continues on the server and will appear under Past quality runs." : null);
+}
+async function loadQualityHistory() {
+  const h = await (await api("/quality/history")).json();
+  $("#qhist").innerHTML = `<option value="">—</option>` + h.map((x) => `<option value="${x.id}">${x.at} · ${x.models} models · ${x.tasks} tasks</option>`).join("");
+}
+async function openQualityRun(id) {
+  const d = await (await api("/quality/history/" + id)).json(); if (d.error) return;
+  const qa = S.qa; $("#qhist").value = id; qa.results = d.results; qa.total = d.results.length; qa.sel = null;
+  qa.runTasks = d.tasks.map((t) => qa.tasks.find((x) => x.id === t.id) || t);
+  $("#detail").classList.add("hidden"); $("#qprog").style.width = "100%";
+  $("#qstat").textContent = `Viewing saved run ${d.at} · judge ${d.judge}`; $("#qelapsed").textContent = ""; renderQuality();
+}
+
+/* ---------- wiring ---------- */
+document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => setView(b.dataset.v));
+$("#q").oninput = renderModels;
+$("#selVisible").onclick = () => { document.querySelectorAll("#models .m").forEach((l) => S.selected.add(l.title)); renderModels(); };
+$("#selNone").onclick = () => { S.selected.clear(); renderModels(); };
+$("#run").onclick = startSpeed; $("#qrun").onclick = startQuality; $("#baseline").onchange = updateSel;
+$("#hist").onchange = (e) => e.target.value && openSpeedRun(e.target.value);
+$("#qhist").onchange = (e) => e.target.value && openQualityRun(e.target.value);
+$("#tAll").onclick = () => { S.qa.tasks.forEach((t) => S.qa.selTasks.add(t.id)); store.set("bench.tasks", JSON.stringify([...S.qa.selTasks])); renderTasks(); };
+$("#tNone").onclick = () => { S.qa.selTasks.clear(); store.set("bench.tasks", "[]"); renderTasks(); };
+document.querySelectorAll("#metric button").forEach((b) => b.onclick = () => { document.querySelectorAll("#metric button").forEach((x) => x.classList.toggle("on", x === b)); S.sp.metric = b.dataset.m; renderSpeed(); });
+document.querySelectorAll("#qmetric button").forEach((b) => b.onclick = () => { document.querySelectorAll("#qmetric button").forEach((x) => x.classList.toggle("on", x === b)); S.qa.metric = b.dataset.m; renderQuality(); });
+document.querySelectorAll("#tbl th").forEach((th) => th.onclick = () => {
+  const sp = S.sp; if (sp.sortK === th.dataset.k) sp.sortAsc = !sp.sortAsc; else { sp.sortK = th.dataset.k; sp.sortAsc = ["model", "ttft", "total"].includes(th.dataset.k); } renderSpeed(); });
+addEventListener("resize", () => { if (S.view === "quality") renderScatter(aggregate().rows); });
+
+(async () => {
+  try {
+    const [d, qt] = await Promise.all([api("/models").then((r) => r.json()), api("/quality/tasks").then((r) => r.json())]);
+    if (d.error) throw new Error(d.error);
+    S.models = d.models; $("#base").textContent = `${d.base} · ${d.models.length} models · judge ${qt.judge}` + (qt.race ? "" : " · race detector off") + (d.warnings?.length ? " · ⚠ " + d.warnings.join("; ") : "");
+    S.qa.tasks = qt.tasks; S.qa.judge = qt.judge;
+    $("#prompt").value = store.get("bench.prompt") || d.prompt;
+    try { JSON.parse(store.get("bench.sel") || "[]").forEach((m) => d.models.includes(m) && S.selected.add(m)); } catch {}
+    let st = null; try { st = JSON.parse(store.get("bench.tasks")); } catch {}
+    (Array.isArray(st) ? st : qt.tasks.map((t) => t.id)).forEach((id) => qt.tasks.some((t) => t.id === id) && S.qa.selTasks.add(id));
+    renderModels(); renderTasks();
+    await Promise.all([loadSpeedHistory(), loadQualityHistory(), loadSpeedLatest()]);
+    const h = location.hash.slice(1);
+    if (h.startsWith("q-")) { setView("quality"); openQualityRun(h.slice(2)); }
+    else if (h) openSpeedRun(h);
+    else setView(store.get("bench.view") === "quality" ? "quality" : "speed");
+  } catch (e) { $("#base").textContent = "backend unreachable: " + e.message; }
+})();
+</script>
+</body>
+</html>

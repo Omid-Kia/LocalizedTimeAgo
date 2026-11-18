@@ -1,0 +1,12 @@
+{
+  "id": "04-haversine",
+  "title": "Haversine distance",
+  "kind": "code",
+  "prompt": "Write `func HaversineKm(lat1, lon1, lat2, lon2 float64) float64` in Go that returns the great-circle distance in kilometres between two points given in degrees, using the haversine formula with Earth radius 6371.0 km.",
+  "rubric": [
+    "Converts degrees to radians",
+    "Correct haversine formula (uses atan2 or asin correctly)",
+    "Uses radius 6371.0",
+    "Numerically stable for identical and antipodal points"
+  ]
+}

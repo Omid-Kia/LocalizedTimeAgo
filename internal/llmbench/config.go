@@ -1,0 +1,129 @@
+// Package llmbench benchmarks models behind OpenAI-compatible gateways for speed and Go coding quality.
+package llmbench
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	minTokenLen     = 16
+	defaultProvider = "snapp"
+	defaultBaseURL  = "https://ai.snapp.tech/v1"
+	defaultJudge    = "anthropic/claude-opus-5.5"
+)
+
+// Provider is one OpenAI-compatible endpoint models can be benchmarked through.
+type Provider struct {
+	Name    string
+	BaseURL string
+	APIKey  string
+}
+
+// Config holds the benchmark settings, read from LLMBENCH_* environment variables.
+type Config struct {
+	Enabled     bool
+	Providers   []Provider
+	AccessToken string
+	Judge       string
+	GoBin       string
+	WorkDir     string
+}
+
+// ConfigFromEnv reads the benchmark configuration from the environment.
+//
+// LLMBENCH_PROVIDERS is a comma-separated list of name=baseURL pairs, e.g.
+// "snapp=https://ai.snapp.tech/v1,9router=http://localhost:20128/v1". Each provider's key comes from
+// LLMBENCH_KEY_<NAME> or a file named by LLMBENCH_KEY_FILE_<NAME>. Without LLMBENCH_PROVIDERS a single
+// "snapp" provider is configured from LLMBENCH_BASE_URL and LLMBENCH_API_KEY.
+func ConfigFromEnv() Config {
+	c := Config{
+		Enabled:     os.Getenv("LLMBENCH_ENABLED") == "true",
+		AccessToken: os.Getenv("LLMBENCH_ACCESS_TOKEN"),
+		GoBin:       getenv("LLMBENCH_GO", "go"),
+		WorkDir:     getenv("LLMBENCH_WORKDIR", os.TempDir()),
+	}
+	spec := os.Getenv("LLMBENCH_PROVIDERS")
+	if spec == "" {
+		spec = defaultProvider + "=" + getenv("LLMBENCH_BASE_URL", defaultBaseURL)
+	}
+	for i, part := range strings.Split(spec, ",") {
+		name, url, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok || name == "" || url == "" {
+			continue
+		}
+		key := providerKey(name)
+		if key == "" && i == 0 {
+			key = os.Getenv("LLMBENCH_API_KEY")
+		}
+		c.Providers = append(c.Providers, Provider{Name: name, BaseURL: url, APIKey: key})
+	}
+	c.Judge = os.Getenv("LLMBENCH_JUDGE")
+	if c.Judge == "" && len(c.Providers) > 0 {
+		c.Judge = c.Providers[0].Name + ":" + defaultJudge
+	}
+	return c
+}
+
+// Validate reports whether the configuration is complete enough to serve the benchmark safely.
+func (c Config) Validate() error {
+	if len(c.AccessToken) < minTokenLen {
+		return errors.New("LLMBENCH_ACCESS_TOKEN must be at least 16 characters")
+	}
+	if len(c.Providers) == 0 {
+		return errors.New("no providers configured")
+	}
+	for _, p := range c.Providers {
+		if p.APIKey == "" {
+			return fmt.Errorf("provider %q has no API key (set LLMBENCH_KEY_%s or LLMBENCH_KEY_FILE_%s)", p.Name, envName(p.Name), envName(p.Name))
+		}
+	}
+	name, _, ok := strings.Cut(c.Judge, ":")
+	if !ok || !c.hasProvider(name) {
+		return fmt.Errorf("LLMBENCH_JUDGE %q must be <provider>:<model> with a configured provider", c.Judge)
+	}
+	return nil
+}
+
+func (c Config) hasProvider(name string) bool {
+	for _, p := range c.Providers {
+		if p.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func providerKey(name string) string {
+	if k := os.Getenv("LLMBENCH_KEY_" + envName(name)); k != "" {
+		return k
+	}
+	path := os.Getenv("LLMBENCH_KEY_FILE_" + envName(name))
+	if path == "" {
+		return ""
+	}
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		if home, err := os.UserHomeDir(); err == nil {
+			path = filepath.Join(home, rest)
+		}
+	}
+	b, err := os.ReadFile(path) //nolint:gosec // path comes from operator configuration
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func envName(name string) string {
+	return strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(name))
+}
+
+func getenv(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}

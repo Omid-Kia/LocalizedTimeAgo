@@ -20,6 +20,7 @@ import (
 	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/db"
 	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/guide"
 	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/handler"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/llmbench"
 	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/middleware"
 	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/repository"
 	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/service"
@@ -97,6 +98,15 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	urlHandler := handler.NewURLHandler(svc, cfg.Server.BaseURL)
 
 	server := newServer(urlHandler, metrics, reg, limiterStore)
+	if benchCfg := llmbench.ConfigFromEnv(); benchCfg.Enabled {
+		bench, err := llmbench.New(ctx, benchCfg, gormDB)
+		if err != nil {
+			logrus.WithError(err).Error("llm bench disabled: invalid configuration")
+		} else {
+			bench.Register(server)
+			logrus.WithField("path", llmbench.Path).Info("llm bench enabled")
+		}
+	}
 
 	serverError := make(chan error, 1)
 

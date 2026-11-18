@@ -1,0 +1,12 @@
+{
+  "id": "11-refactor",
+  "title": "Refactor nested conditionals",
+  "kind": "code",
+  "prompt": "Refactor this Go code for readability (early returns, less nesting, no duplicated magic numbers) WITHOUT changing behaviour. Return the complete file including the User type.\n\n```go\ntype User struct {\n\tActive bool\n\tTier   string\n}\n\nfunc Discount(u User, amount float64) float64 {\n\tif u.Active {\n\t\tif u.Tier == \"gold\" {\n\t\t\tif amount > 100 {\n\t\t\t\treturn amount * 0.8\n\t\t\t} else {\n\t\t\t\treturn amount * 0.9\n\t\t\t}\n\t\t} else {\n\t\t\tif u.Tier == \"silver\" {\n\t\t\t\tif amount > 100 {\n\t\t\t\t\treturn amount * 0.9\n\t\t\t\t} else {\n\t\t\t\t\treturn amount * 0.95\n\t\t\t\t}\n\t\t\t} else {\n\t\t\t\treturn amount\n\t\t\t}\n\t\t}\n\t} else {\n\t\treturn amount\n\t}\n}\n```",
+  "rubric": [
+    "Behaviour exactly preserved (including amount == 100 boundary)",
+    "Early returns / flat structure",
+    "Rates expressed clearly (named constants or a table)",
+    "Readable and idiomatic"
+  ]
+}

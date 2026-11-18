@@ -1,0 +1,6 @@
+package solution
+func GroupBy[T any, K comparable](xs []T, key func(T) K) map[K][]T {
+	m := make(map[K][]T)
+	for _, x := range xs { k := key(x); m[k] = append(m[k], x) }
+	return m
+}

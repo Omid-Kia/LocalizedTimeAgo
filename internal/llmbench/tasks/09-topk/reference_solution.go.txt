@@ -1,0 +1,11 @@
+package solution
+import ("sort"; "strings"; "unicode")
+func TopK(text string, k int) []string {
+	if k <= 0 { return []string{} }
+	c := map[string]int{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) }) { c[w]++ }
+	ws := make([]string, 0, len(c)); for w := range c { ws = append(ws, w) }
+	sort.Slice(ws, func(i, j int) bool { if c[ws[i]] != c[ws[j]] { return c[ws[i]] > c[ws[j]] }; return ws[i] < ws[j] })
+	if len(ws) > k { ws = ws[:k] }
+	return ws
+}

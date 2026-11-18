@@ -6,6 +6,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/db"
+	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/llmbench"
 	"gitlab.snapp.ir/omid.shahrakhaei/omid-onboarding-go/internal/model"
 )
 
@@ -29,7 +30,7 @@ func runMigrate(cmd *cobra.Command, _ []string) error {
 		"database": cfg.Database.Name,
 	}).Info("running migrations")
 
-	if err := gormDB.WithContext(cmd.Context()).AutoMigrate(&model.URLModel{}); err != nil {
+	if err := gormDB.WithContext(cmd.Context()).AutoMigrate(append([]any{&model.URLModel{}}, llmbench.Models()...)...); err != nil {
 		logrus.WithError(err).Error("migrating database")
 		return fmt.Errorf("error %w", err)
 	}

@@ -1,0 +1,12 @@
+{
+  "id": "06-fix-search",
+  "title": "Fix buggy binary search",
+  "kind": "code",
+  "prompt": "This Go function is supposed to return the index of the FIRST occurrence of x in the ascending-sorted slice a (which may contain duplicates), or -1 if x is absent. It has bugs. Return the complete fixed function, still O(log n).\n\n```go\nfunc Search(a []int, x int) int {\n\tlo, hi := 0, len(a)\n\tfor lo < hi {\n\t\tmid := (lo + hi) / 2\n\t\tif a[mid] == x {\n\t\t\treturn mid\n\t\t}\n\t\tif a[mid] < x {\n\t\t\tlo = mid\n\t\t} else {\n\t\t\thi = mid - 1\n\t\t}\n\t}\n\treturn -1\n}\n```",
+  "rubric": [
+    "Identifies the infinite loop (lo = mid) and the wrong bound update (hi = mid - 1)",
+    "Returns the first occurrence among duplicates",
+    "Stays O(log n)",
+    "Handles empty slice and absent values"
+  ]
+}

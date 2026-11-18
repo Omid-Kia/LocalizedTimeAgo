@@ -1,0 +1,15 @@
+{
+  "id": "13-review-sql",
+  "title": "Code review: DB query",
+  "kind": "judge",
+  "prompt": "Review this Go code as a senior engineer. List every problem in order of severity and show a corrected version.\n\n```go\nfunc GetRides(db *sql.DB, driverID string, status string) ([]Ride, error) {\n\trows, _ := db.Query(\"SELECT id, price FROM rides WHERE driver_id = '\" + driverID + \"' AND status = '\" + status + \"'\")\n\tvar out []Ride\n\tfor rows.Next() {\n\t\tvar r Ride\n\t\trows.Scan(&r.ID, &r.Price)\n\t\tout = append(out, r)\n\t}\n\treturn out, nil\n}\n```",
+  "rubric": [
+    "Flags SQL injection and uses placeholders ($1/? parameters)",
+    "Flags ignored db.Query error (nil rows would panic)",
+    "Flags missing defer rows.Close()",
+    "Flags ignored rows.Scan error",
+    "Flags missing rows.Err() check after the loop",
+    "Suggests QueryContext with a context.Context",
+    "Corrected code compiles and is idiomatic"
+  ]
+}

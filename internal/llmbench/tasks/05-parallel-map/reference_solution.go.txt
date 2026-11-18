@@ -1,0 +1,24 @@
+package solution
+import ("context"; "sync")
+func ParallelMap(ctx context.Context, in []int, workers int, f func(context.Context, int) (int, error)) ([]int, error) {
+	if workers < 1 { workers = 1 }
+	ctx, cancel := context.WithCancel(ctx); defer cancel()
+	out := make([]int, len(in))
+	var once sync.Once; var first error; var wg sync.WaitGroup
+	sem := make(chan struct{}, workers)
+loop:
+	for i, x := range in {
+		select { case sem <- struct{}{}: case <-ctx.Done(): break loop }
+		wg.Add(1)
+		go func(i, x int) {
+			defer wg.Done(); defer func() { <-sem }()
+			v, err := f(ctx, x)
+			if err != nil { once.Do(func() { first = err; cancel() }); return }
+			out[i] = v
+		}(i, x)
+	}
+	wg.Wait()
+	if first != nil { return nil, first }
+	if err := ctx.Err(); err != nil && len(in) > 0 { return nil, err }
+	return out, nil
+}

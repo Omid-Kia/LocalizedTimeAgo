@@ -1,0 +1,12 @@
+package solution
+import ("sync"; "testing")
+func TestStatsConcurrent(t *testing.T) {
+	s := NewStats(); var wg sync.WaitGroup
+	for g := 0; g < 16; g++ { wg.Add(1); go func() { defer wg.Done(); for i := 0; i < 1000; i++ { s.Inc("k"); _ = s.Get("k"); _ = s.Snapshot() } }() }
+	wg.Wait()
+	if s.Get("k") != 16000 { t.Fatalf("got %d", s.Get("k")) }
+}
+func TestStatsSnapshotCopy(t *testing.T) {
+	s := NewStats(); s.Inc("a"); snap := s.Snapshot(); snap["a"] = 100; snap["b"] = 1
+	if s.Get("a") != 1 || s.Get("b") != 0 { t.Fatal("snapshot is not a copy") }
+}

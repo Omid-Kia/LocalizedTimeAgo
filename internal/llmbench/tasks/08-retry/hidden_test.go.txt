@@ -1,0 +1,26 @@
+package solution
+import ("context"; "errors"; "fmt"; "testing"; "time")
+func TestRetrySucceeds(t *testing.T) {
+	n := 0; start := time.Now()
+	err := Retry(context.Background(), 5, 10*time.Millisecond, func(context.Context) error { n++; if n < 3 { return errors.New("x") }; return nil })
+	if err != nil || n != 3 { t.Fatalf("err=%v n=%d", err, n) }
+	if d := time.Since(start); d < 30*time.Millisecond { t.Fatalf("backoff too short: %v", d) }
+}
+func TestRetryPermanent(t *testing.T) {
+	n := 0
+	err := Retry(context.Background(), 5, time.Millisecond, func(context.Context) error { n++; return fmt.Errorf("wrap: %w", ErrPermanent) })
+	if !errors.Is(err, ErrPermanent) || n != 1 { t.Fatalf("err=%v n=%d", err, n) }
+}
+func TestRetryExhausted(t *testing.T) {
+	last := errors.New("last"); n := 0
+	err := Retry(context.Background(), 3, time.Millisecond, func(context.Context) error { n++; if n == 3 { return last }; return errors.New("early") })
+	if !errors.Is(err, last) || n != 3 { t.Fatalf("err=%v n=%d", err, n) }
+}
+func TestRetryCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { time.Sleep(30 * time.Millisecond); cancel() }()
+	start := time.Now()
+	err := Retry(ctx, 10, time.Second, func(context.Context) error { return errors.New("x") })
+	if !errors.Is(err, context.Canceled) { t.Fatalf("err=%v", err) }
+	if d := time.Since(start); d > 500*time.Millisecond { t.Fatalf("not prompt: %v", d) }
+}

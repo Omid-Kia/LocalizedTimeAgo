@@ -1,0 +1,10 @@
+package solution
+import ("math"; "testing")
+func TestDiscountTable(t *testing.T) {
+	cases := []struct { u User; a, w float64 }{
+		{User{true, "gold"}, 200, 160}, {User{true, "gold"}, 100, 90}, {User{true, "gold"}, 50, 45},
+		{User{true, "silver"}, 200, 180}, {User{true, "silver"}, 100, 95}, {User{true, "bronze"}, 200, 200},
+		{User{false, "gold"}, 200, 200}, {User{true, ""}, 10, 10}, {User{true, "silver"}, 100.01, 90.009},
+	}
+	for _, c := range cases { if g := Discount(c.u, c.a); math.Abs(g-c.w) > 1e-9 { t.Errorf("%+v %v: got %v want %v", c.u, c.a, g, c.w) } }
+}

@@ -1,0 +1,11 @@
+{
+  "id": "01-reverse",
+  "title": "Reverse UTF-8 string",
+  "kind": "code",
+  "prompt": "Write a Go function `func Reverse(s string) string` that reverses a string by Unicode code points (runes), so multi-byte characters such as Persian letters or emoji stay intact.",
+  "rubric": [
+    "Reverses by runes, not bytes",
+    "Handles empty and single-character strings",
+    "Simple, idiomatic, O(n)"
+  ]
+}

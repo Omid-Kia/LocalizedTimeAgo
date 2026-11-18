@@ -1,0 +1,7 @@
+package solution
+func Search(a []int, x int) int {
+	lo, hi := 0, len(a)
+	for lo < hi { mid := int(uint(lo+hi) >> 1); if a[mid] < x { lo = mid + 1 } else { hi = mid } }
+	if lo < len(a) && a[lo] == x { return lo }
+	return -1
+}

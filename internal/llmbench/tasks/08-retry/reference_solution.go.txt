@@ -1,0 +1,15 @@
+package solution
+import ("context"; "errors"; "time")
+var ErrPermanent = errors.New("permanent")
+func Retry(ctx context.Context, attempts int, base time.Duration, fn func(ctx context.Context) error) error {
+	var err error; wait := base
+	for i := 0; i < attempts; i++ {
+		if err = ctx.Err(); err != nil { return err }
+		if err = fn(ctx); err == nil || errors.Is(err, ErrPermanent) { return err }
+		if i == attempts-1 { break }
+		t := time.NewTimer(wait)
+		select { case <-ctx.Done(): t.Stop(); return ctx.Err(); case <-t.C: }
+		wait *= 2
+	}
+	return err
+}

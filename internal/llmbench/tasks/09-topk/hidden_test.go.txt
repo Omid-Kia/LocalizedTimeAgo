@@ -1,0 +1,12 @@
+package solution
+import ("reflect"; "testing")
+func TestTopKBasic(t *testing.T) {
+	g := TopK("the cat and the hat. The CAT sat!", 2)
+	if !reflect.DeepEqual(g, []string{"the", "cat"}) { t.Fatalf("got %v", g) }
+}
+func TestTopKTies(t *testing.T) { g := TopK("b a c b a c d", 3); if !reflect.DeepEqual(g, []string{"a", "b", "c"}) { t.Fatalf("got %v", g) } }
+func TestTopKUnicode(t *testing.T) { g := TopK("سفر،سفر خوش—خوش خوش", 2); if !reflect.DeepEqual(g, []string{"خوش", "سفر"}) { t.Fatalf("got %v", g) } }
+func TestTopKEdges(t *testing.T) {
+	if g := TopK("a b", 0); len(g) != 0 { t.Fatalf("k=0 got %v", g) }
+	if g := TopK("a b", 10); !reflect.DeepEqual(g, []string{"a", "b"}) { t.Fatalf("got %v", g) }
+}

@@ -1,0 +1,12 @@
+{
+  "id": "05-parallel-map",
+  "title": "Bounded parallel map",
+  "kind": "code",
+  "prompt": "Write this Go function:\n\n```go\nfunc ParallelMap(ctx context.Context, in []int, workers int, f func(context.Context, int) (int, error)) ([]int, error)\n```\n\nRequirements:\n- Apply f to every element; results must be in the same order as the input.\n- At most `workers` calls of f may run at the same time (treat workers < 1 as 1).\n- On the first error, return that error (unwrapped or wrapped so errors.Is works) and cancel the context passed to the other calls; return promptly instead of waiting for queued work.\n- No goroutine leaks and no data races. Empty input returns an empty slice and nil.",
+  "rubric": [
+    "Preserves input order",
+    "Respects the concurrency limit",
+    "Cancels remaining work on first error and returns promptly",
+    "No races or goroutine leaks (uses sync/errgroup/semaphore correctly)"
+  ]
+}

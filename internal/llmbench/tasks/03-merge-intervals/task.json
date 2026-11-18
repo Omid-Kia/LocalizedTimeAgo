@@ -1,0 +1,12 @@
+{
+  "id": "03-merge-intervals",
+  "title": "Merge intervals",
+  "kind": "code",
+  "prompt": "Write `func Merge(in [][2]int) [][2]int` in Go. Each element is a closed interval [start, end] with start <= end. Merge all overlapping intervals; intervals that touch (e.g. [1,2] and [2,3]) also merge. Return the result sorted by start. Do not modify the input slice. For empty input return an empty (length 0) result.",
+  "rubric": [
+    "Sorts a copy, not the input",
+    "Merges overlapping and touching intervals",
+    "Handles empty input and nested intervals",
+    "O(n log n)"
+  ]
+}

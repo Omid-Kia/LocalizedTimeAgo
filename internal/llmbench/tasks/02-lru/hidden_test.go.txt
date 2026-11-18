@@ -1,0 +1,24 @@
+package solution
+import "testing"
+func TestLRUBasic(t *testing.T) {
+	c := NewLRU(2); c.Put("a", 1); c.Put("b", 2)
+	if v, ok := c.Get("a"); !ok || v != 1 { t.Fatal("a") }
+	c.Put("c", 3)
+	if _, ok := c.Get("b"); ok { t.Fatal("b should be evicted") }
+	if v, ok := c.Get("c"); !ok || v != 3 { t.Fatal("c") }
+	if c.Len() != 2 { t.Fatalf("len %d", c.Len()) }
+}
+func TestLRUUpdateRefreshes(t *testing.T) {
+	c := NewLRU(2); c.Put("a", 1); c.Put("b", 2); c.Put("a", 10); c.Put("c", 3)
+	if _, ok := c.Get("b"); ok { t.Fatal("b should be evicted") }
+	if v, _ := c.Get("a"); v != 10 { t.Fatalf("a=%d", v) }
+}
+func TestLRUZeroCapacity(t *testing.T) {
+	c := NewLRU(0); c.Put("a", 1)
+	if _, ok := c.Get("a"); ok || c.Len() != 0 { t.Fatal("cap 0 must store nothing") }
+}
+func TestLRUScale(t *testing.T) {
+	c := NewLRU(50000)
+	for i := 0; i < 300000; i++ { k := string(rune('a'+i%26)) + string(rune(i)); c.Put(k, i); c.Get(k) }
+	if c.Len() != 50000 { t.Fatalf("len %d", c.Len()) }
+}

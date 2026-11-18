@@ -1,0 +1,14 @@
+{
+  "id": "15-redis-design",
+  "title": "Design: Redis ride lists",
+  "kind": "judge",
+  "prompt": "Design the Redis data model for this: each driver has a personal list of available rides ordered by a score; a driver views the top 20; rides expire 10 minutes after creation; when a ride is accepted it must disappear from every driver's list quickly. There are ~50k online drivers and ~5k new rides per minute.\n\nGive the key schema, data structures, the exact Redis commands for (1) adding a ride to a driver's list, (2) reading the top 20, (3) removing an accepted ride everywhere, (4) expiring old rides \u2014 and discuss trade-offs.",
+  "rubric": [
+    "Per-driver sorted set (ZADD / ZREVRANGE or ZRANGE ... REV) for ordering",
+    "Reverse index ride -> drivers (set) to remove an accepted ride from all lists",
+    "Correct expiry approach: member-level expiry is not native; uses timestamp-scored index, ZREMRANGEBYSCORE, lazy filtering, or a ride-validity key check",
+    "Atomicity/batching: pipelines or Lua (or MULTI) for multi-key updates",
+    "TTL on per-driver keys for inactive drivers; memory estimate or sizing thought",
+    "Mentions cluster hash-slot implications for multi-key ops"
+  ]
+}

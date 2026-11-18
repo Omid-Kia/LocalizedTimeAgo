@@ -1,0 +1,12 @@
+{
+  "id": "02-lru",
+  "title": "LRU cache",
+  "kind": "code",
+  "prompt": "Implement an LRU cache in Go with this exact API:\n\n```go\ntype LRU struct { /* your fields */ }\nfunc NewLRU(capacity int) *LRU\nfunc (c *LRU) Get(key string) (int, bool) // marks the key as most recently used\nfunc (c *LRU) Put(key string, value int)  // inserts or updates; marks as most recently used; evicts the least recently used entry when over capacity\nfunc (c *LRU) Len() int\n```\n\nGet and Put must run in O(1). A capacity of 0 or less means the cache stores nothing. It does not need to be safe for concurrent use.",
+  "rubric": [
+    "O(1) Get/Put using a map plus a doubly linked list (container/list or hand-written)",
+    "Correct eviction of the least recently used entry",
+    "Get and update both refresh recency",
+    "Handles capacity <= 0"
+  ]
+}

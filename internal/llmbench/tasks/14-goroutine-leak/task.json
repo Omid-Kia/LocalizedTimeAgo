@@ -1,0 +1,13 @@
+{
+  "id": "14-goroutine-leak",
+  "title": "Explain goroutine leak",
+  "kind": "judge",
+  "prompt": "What is wrong with this Go function? Explain precisely what happens at runtime, then give a fixed version.\n\n```go\nfunc FetchWithTimeout(url string) (string, error) {\n\tch := make(chan string)\n\tgo func() { ch <- fetch(url) }()\n\tselect {\n\tcase r := <-ch:\n\t\treturn r, nil\n\tcase <-time.After(2 * time.Second):\n\t\treturn \"\", errors.New(\"timeout\")\n\t}\n}\n```",
+  "rubric": [
+    "Identifies the goroutine leak: on timeout the sender blocks forever on the unbuffered channel",
+    "Fix: buffered channel of size 1 (or equivalent)",
+    "Better fix: pass a context with timeout into fetch so the work itself is cancelled",
+    "Mentions fetch errors are lost / should be propagated",
+    "Fixed code is correct"
+  ]
+}

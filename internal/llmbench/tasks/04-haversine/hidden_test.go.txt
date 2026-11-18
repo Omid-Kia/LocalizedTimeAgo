@@ -1,0 +1,12 @@
+package solution
+import ("math"; "testing")
+func refHav(a, b, c, d float64) float64 {
+	r := math.Pi / 180; dl := (c - a) * r; dn := (d - b) * r
+	h := math.Sin(dl/2)*math.Sin(dl/2) + math.Cos(a*r)*math.Cos(c*r)*math.Sin(dn/2)*math.Sin(dn/2)
+	return 2 * 6371.0 * math.Asin(math.Min(1, math.Sqrt(h)))
+}
+func near(t *testing.T, g, w float64) { if math.Abs(g-w) > 0.01 { t.Fatalf("got %.4f want %.4f", g, w) } }
+func TestHavSame(t *testing.T) { near(t, HaversineKm(35.6892, 51.389, 35.6892, 51.389), 0) }
+func TestHavTehranIsfahan(t *testing.T) { near(t, HaversineKm(35.6892, 51.389, 32.6546, 51.668), refHav(35.6892, 51.389, 32.6546, 51.668)) }
+func TestHavAntipodal(t *testing.T) { g := HaversineKm(0, 0, 0, 180); if math.IsNaN(g) { t.Fatal("NaN") }; near(t, g, math.Pi*6371.0) }
+func TestHavCrossMeridian(t *testing.T) { near(t, HaversineKm(10, 179.5, 10, -179.5), refHav(10, 179.5, 10, -179.5)) }

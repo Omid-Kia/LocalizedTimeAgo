@@ -1,0 +1,2 @@
+package solution
+func ClampFare(fare, min, max int64) int64 { if min > max { min, max = max, min }; if fare < min { return min }; return fare }

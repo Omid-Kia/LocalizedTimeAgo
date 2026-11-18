@@ -1,0 +1,12 @@
+{
+  "id": "12-write-tests",
+  "title": "Write table-driven tests",
+  "kind": "testwrite",
+  "prompt": "Write a thorough table-driven Go test for this function. Assume it lives in `package solution`. Answer with one ```go code block containing ONLY the complete `_test.go` file (package solution, imports included). Do not redefine ClampFare.\n\n```go\n// ClampFare returns fare clamped to the closed range [min, max].\n// If min > max, the bounds are swapped first.\nfunc ClampFare(fare, min, max int64) int64\n```",
+  "rubric": [
+    "Table-driven with t.Run subtests",
+    "Covers below/inside/above range and both boundaries",
+    "Covers swapped bounds",
+    "Covers negative values / equal bounds"
+  ]
+}

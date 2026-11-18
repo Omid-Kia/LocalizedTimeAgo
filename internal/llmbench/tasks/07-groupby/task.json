@@ -1,0 +1,12 @@
+{
+  "id": "07-groupby",
+  "title": "Generic GroupBy",
+  "kind": "code",
+  "prompt": "Write a generic Go function `func GroupBy[T any, K comparable](xs []T, key func(T) K) map[K][]T` that groups elements by key, preserving the original order of elements within each group. It must return a non-nil empty map for empty input.",
+  "rubric": [
+    "Correct generic signature",
+    "Preserves order within groups",
+    "Returns non-nil map for empty input",
+    "Single pass, idiomatic"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "id": "16-context-explain",
+  "title": "Explain context semantics",
+  "kind": "judge",
+  "prompt": "Explain for an experienced Go developer: the difference between cancelling a context and a context deadline, how cancellation propagates to children, when you would use context.WithoutCancel and context.AfterFunc, and one common mistake. Include short code examples.",
+  "rubric": [
+    "Correct distinction: explicit cancel vs deadline/timeout (ctx.Err values Canceled vs DeadlineExceeded)",
+    "Propagation: parent cancel cancels children, not vice versa; always call cancel to free resources",
+    "WithoutCancel use case (e.g. background work/logging that must outlive the request) and that it keeps values",
+    "AfterFunc semantics (runs in own goroutine once ctx is done; stop func)",
+    "Names a real common mistake (e.g. storing ctx in structs, not calling cancel, ignoring ctx in loops)",
+    "Examples are correct Go"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "id": "09-topk",
+  "title": "Top-K words",
+  "kind": "code",
+  "prompt": "Write `func TopK(text string, k int) []string` in Go. Words are maximal runs of Unicode letters (unicode.IsLetter); compare them lowercased. Return the k most frequent words, ordered by count descending, ties broken alphabetically ascending. Return fewer if there are fewer distinct words; return an empty slice when k <= 0.",
+  "rubric": [
+    "Tokenises on Unicode letters (not just spaces/ASCII)",
+    "Lowercases",
+    "Correct ordering with alphabetical tie-break",
+    "Handles k <= 0 and k larger than the number of words"
+  ]
+}

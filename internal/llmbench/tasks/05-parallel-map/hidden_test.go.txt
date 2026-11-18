@@ -1,0 +1,31 @@
+package solution
+import ("context"; "errors"; "sync/atomic"; "testing"; "time")
+func TestPMOrder(t *testing.T) {
+	in := make([]int, 50); for i := range in { in[i] = i }
+	out, err := ParallelMap(context.Background(), in, 8, func(_ context.Context, x int) (int, error) { time.Sleep(time.Duration(50-x) * time.Millisecond / 10); return x * 2, nil })
+	if err != nil { t.Fatal(err) }
+	for i, v := range out { if v != i*2 { t.Fatalf("out[%d]=%d", i, v) } }
+}
+func TestPMLimit(t *testing.T) {
+	var cur, max int32; in := make([]int, 40)
+	_, err := ParallelMap(context.Background(), in, 3, func(_ context.Context, x int) (int, error) {
+		n := atomic.AddInt32(&cur, 1); for { m := atomic.LoadInt32(&max); if n <= m || atomic.CompareAndSwapInt32(&max, m, n) { break } }
+		time.Sleep(5 * time.Millisecond); atomic.AddInt32(&cur, -1); return x, nil })
+	if err != nil { t.Fatal(err) }
+	if max > 3 || max < 2 { t.Fatalf("max concurrency %d", max) }
+}
+var errBoom = errors.New("boom")
+func TestPMErrorCancels(t *testing.T) {
+	in := make([]int, 100); for i := range in { in[i] = i }
+	start := time.Now()
+	_, err := ParallelMap(context.Background(), in, 4, func(ctx context.Context, x int) (int, error) {
+		if x == 3 { return 0, errBoom }
+		select { case <-time.After(100 * time.Millisecond): return x, nil; case <-ctx.Done(): return 0, ctx.Err() }
+	})
+	if !errors.Is(err, errBoom) { t.Fatalf("err=%v", err) }
+	if d := time.Since(start); d > time.Second { t.Fatalf("took %v, not cancelled", d) }
+}
+func TestPMEmpty(t *testing.T) {
+	out, err := ParallelMap(context.Background(), nil, 0, func(_ context.Context, x int) (int, error) { return x, nil })
+	if err != nil || len(out) != 0 { t.Fatalf("%v %v", out, err) }
+}

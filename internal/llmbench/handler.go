@@ -1,0 +1,281 @@
+package llmbench
+
+import (
+	"context"
+	"crypto/subtle"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/labstack/echo/v4"
+	"github.com/sirupsen/logrus"
+	"gorm.io/gorm"
+)
+
+// Path is the benchmark page route; it has one segment, but static routes win over GET /:code in Echo.
+const Path = "/bench"
+
+const (
+	tokenHeader   = "X-Bench-Token"
+	heartbeat     = 10 * time.Second
+	maxModels     = 60
+	maxWorkers    = 16
+	testParallel  = 2
+	modelsTimeout = 20 * time.Second
+)
+
+//go:embed web/index.html
+var page []byte
+
+// Handler serves the benchmark page and API.
+type Handler struct {
+	cfg       Config
+	providers *Providers
+	store     *Store
+	engine    *Engine
+	tasks     []Task
+	runner    *Runner
+	speedBusy atomic.Bool
+	qualBusy  atomic.Bool
+}
+
+// New validates the configuration and builds the handler.
+func New(ctx context.Context, cfg Config, db *gorm.DB) (*Handler, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	tasks, err := LoadTasks()
+	if err != nil {
+		return nil, err
+	}
+	providers := NewProviders(cfg.Providers)
+	store := NewStore(db)
+	runner := NewRunner(ctx, cfg.GoBin, cfg.WorkDir, testParallel)
+	return &Handler{
+		cfg: cfg, providers: providers, store: store, tasks: tasks, runner: runner,
+		engine: NewEngine(providers, runner, store, cfg.Judge, tasks),
+	}, nil
+}
+
+// Register mounts the page and the token-protected API on e.
+func (h *Handler) Register(e *echo.Echo) {
+	e.GET(Path, func(c echo.Context) error { return c.HTMLBlob(http.StatusOK, page) })
+	g := e.Group(Path+"/api", h.auth)
+	g.GET("/models", h.models)
+	g.GET("/history", h.history(RunSpeed))
+	g.GET("/history/:id", h.runData(RunSpeed))
+	g.GET("/run", h.speedRun)
+	g.GET("/speed/latest", h.speedLatest)
+	g.GET("/quality/tasks", h.qualityTasks)
+	g.GET("/quality/history", h.history(RunQuality))
+	g.GET("/quality/history/:id", h.runData(RunQuality))
+	g.GET("/quality/run", h.qualityRun)
+}
+
+func (h *Handler) auth(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		tok := c.Request().Header.Get(tokenHeader)
+		if tok == "" {
+			tok = c.QueryParam("token")
+		}
+		if subtle.ConstantTimeCompare([]byte(tok), []byte(h.cfg.AccessToken)) != 1 {
+			return c.JSON(http.StatusUnauthorized, map[string]string{"error": "invalid or missing access token"})
+		}
+		return next(c)
+	}
+}
+
+func (h *Handler) models(c echo.Context) error {
+	ctx, cancel := context.WithTimeout(c.Request().Context(), modelsTimeout)
+	defer cancel()
+	ids, warns := h.providers.ListModels(ctx)
+	names := make([]string, 0, len(h.cfg.Providers))
+	for _, p := range h.cfg.Providers {
+		names = append(names, p.Name)
+	}
+	return c.JSON(http.StatusOK, map[string]any{
+		"models": ids, "warnings": warns, "base": strings.Join(names, " + "), "prompt": DefaultSpeedPrompt,
+	})
+}
+
+func (h *Handler) history(kind string) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		out, err := h.store.History(c.Request().Context(), kind)
+		if err != nil {
+			return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		}
+		return c.JSON(http.StatusOK, out)
+	}
+}
+
+func (h *Handler) runData(kind string) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		d, err := h.store.RunData(c.Request().Context(), kind, c.Param("id"))
+		if err != nil {
+			return c.JSON(http.StatusNotFound, map[string]string{"error": "not found"})
+		}
+		return c.JSONBlob(http.StatusOK, d)
+	}
+}
+
+func (h *Handler) speedLatest(c echo.Context) error {
+	out, err := h.store.LatestSpeed(c.Request().Context())
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
+	return c.JSON(http.StatusOK, out)
+}
+
+func (h *Handler) qualityTasks(c echo.Context) error {
+	return c.JSON(http.StatusOK, map[string]any{"judge": h.cfg.Judge, "race": h.runner.Race(), "tasks": h.tasks})
+}
+
+func (h *Handler) speedRun(c echo.Context) error {
+	if !h.speedBusy.CompareAndSwap(false, true) {
+		return c.JSON(http.StatusConflict, map[string]string{"error": "a speed run is already in progress"})
+	}
+	defer h.speedBusy.Store(false)
+	models := splitList(c.QueryParam("models"), maxModels)
+	runs := intParam(c, "runs", 2, 1, 20)
+	workers := intParam(c, "concurrency", 6, 1, maxWorkers)
+	maxTokens := intParam(c, "max_tokens", 400, 16, 8000)
+	prompt := c.QueryParam("prompt")
+	if prompt == "" {
+		prompt = DefaultSpeedPrompt
+	}
+	ctx := context.WithoutCancel(c.Request().Context())
+	sse := newSSE(c)
+	defer sse.close()
+	sse.emit("start", map[string]int{"total": len(models)})
+	var mu sync.Mutex
+	results := make([]SpeedResult, 0, len(models))
+	pool(ctx, len(models), workers, func(i int) {
+		r := BenchSpeed(ctx, h.providers, models[i], runs, prompt, maxTokens)
+		mu.Lock()
+		results = append(results, r)
+		mu.Unlock()
+		sse.emit("result", r)
+	})
+	data := map[string]any{"at": time.Now().Format(time.DateTime), "runs": runs, "max_tokens": maxTokens, "prompt": prompt, "results": results}
+	id, err := h.store.SaveRun(ctx, RunSpeed, map[string]any{"count": len(results), "runs": runs}, data)
+	if err != nil {
+		logrus.WithError(err).Error("llmbench: save speed run")
+		sse.emit("warn", map[string]string{"message": err.Error()})
+	}
+	sse.emit("done", map[string]string{"id": id})
+	return nil
+}
+
+func (h *Handler) qualityRun(c echo.Context) error {
+	if !h.qualBusy.CompareAndSwap(false, true) {
+		return c.JSON(http.StatusConflict, map[string]string{"error": "a quality run is already in progress"})
+	}
+	defer h.qualBusy.Store(false)
+	models := splitList(c.QueryParam("models"), maxModels)
+	if c.QueryParam("baseline") != "0" && !contains(models, h.cfg.Judge) {
+		models = append(models, h.cfg.Judge)
+	}
+	taskIDs := splitList(c.QueryParam("tasks"), len(h.tasks))
+	workers := intParam(c, "workers", 6, 1, maxWorkers)
+	ctx := context.WithoutCancel(c.Request().Context())
+	sse := newSSE(c)
+	defer sse.close()
+	tasks, results := h.engine.Run(ctx, models, taskIDs, workers, sse.emit)
+	data := map[string]any{"at": time.Now().Format(time.DateTime), "judge": h.cfg.Judge, "race": h.runner.Race(), "tasks": tasks, "results": results}
+	summary := map[string]any{"models": len(models), "tasks": len(tasks)}
+	id, err := h.store.SaveRun(ctx, RunQuality, summary, data)
+	if err != nil {
+		logrus.WithError(err).Error("llmbench: save quality run")
+		sse.emit("warn", map[string]string{"message": err.Error()})
+	}
+	sse.emit("done", map[string]string{"id": id})
+	return nil
+}
+
+// sse writes server-sent events, keeping idle proxies alive with comment heartbeats.
+// Writes after the client disconnects are dropped so the run still finishes and is saved.
+type sse struct {
+	mu   sync.Mutex
+	w    *echo.Response
+	dead bool
+	stop chan struct{}
+}
+
+func newSSE(c echo.Context) *sse {
+	w := c.Response()
+	w.Header().Set(echo.HeaderContentType, "text/event-stream")
+	w.Header().Set(echo.HeaderCacheControl, "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	w.Flush()
+	s := &sse{w: w, stop: make(chan struct{})}
+	go func() {
+		t := time.NewTicker(heartbeat)
+		defer t.Stop()
+		for {
+			select {
+			case <-s.stop:
+				return
+			case <-t.C:
+				s.write(": ping\n\n")
+			}
+		}
+	}()
+	return s
+}
+
+func (s *sse) emit(event string, data any) {
+	b, err := json.Marshal(data)
+	if err != nil {
+		return
+	}
+	s.write(fmt.Sprintf("event: %s\ndata: %s\n\n", event, b))
+}
+
+func (s *sse) write(msg string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dead {
+		return
+	}
+	if _, err := s.w.Write([]byte(msg)); err != nil {
+		s.dead = true
+		return
+	}
+	s.w.Flush()
+}
+
+func (s *sse) close() { close(s.stop) }
+
+func splitList(s string, limit int) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" && len(out) < limit {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func intParam(c echo.Context, name string, def, lo, hi int) int {
+	v, err := strconv.Atoi(c.QueryParam(name))
+	if err != nil {
+		return def
+	}
+	return min(max(v, lo), hi)
+}
+
+func contains(xs []string, x string) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
+		}
+	}
+	return false
+}
