@@ -17,10 +17,12 @@ const (
 )
 
 // Provider is one OpenAI-compatible endpoint models can be benchmarked through.
+// A hidden provider is left out of the model list but can still serve the judge.
 type Provider struct {
 	Name    string
 	BaseURL string
 	APIKey  string
+	Hidden  bool
 }
 
 // Config holds the benchmark settings, read from LLMBENCH_* environment variables.
@@ -40,6 +42,8 @@ type Config struct {
 // "snapp=https://ai.snapp.tech/v1,9router=http://localhost:20128/v1". Each provider's key comes from
 // LLMBENCH_KEY_<NAME> or a file named by LLMBENCH_KEY_FILE_<NAME>. Without LLMBENCH_PROVIDERS a single
 // "snapp" provider is configured from LLMBENCH_BASE_URL and LLMBENCH_API_KEY.
+// LLMBENCH_HIDDEN_PROVIDERS lists providers to keep out of the model list, e.g. a gateway that another
+// provider already routes to, while still allowing the judge to use it.
 func ConfigFromEnv() Config {
 	c := Config{
 		Enabled:     os.Getenv("LLMBENCH_ENABLED") == "true",
@@ -52,6 +56,10 @@ func ConfigFromEnv() Config {
 	if spec == "" {
 		spec = defaultProvider + "=" + getenv("LLMBENCH_BASE_URL", defaultBaseURL)
 	}
+	hidden := map[string]bool{}
+	for _, h := range strings.Split(os.Getenv("LLMBENCH_HIDDEN_PROVIDERS"), ",") {
+		hidden[strings.TrimSpace(h)] = true
+	}
 	for i, part := range strings.Split(spec, ",") {
 		name, url, ok := strings.Cut(strings.TrimSpace(part), "=")
 		if !ok || name == "" || url == "" {
@@ -61,7 +69,7 @@ func ConfigFromEnv() Config {
 		if key == "" && i == 0 {
 			key = os.Getenv("LLMBENCH_API_KEY")
 		}
-		c.Providers = append(c.Providers, Provider{Name: name, BaseURL: url, APIKey: key})
+		c.Providers = append(c.Providers, Provider{Name: name, BaseURL: url, APIKey: key, Hidden: hidden[name]})
 	}
 	c.Judge = os.Getenv("LLMBENCH_JUDGE")
 	if c.Judge == "" && len(c.Providers) > 0 {

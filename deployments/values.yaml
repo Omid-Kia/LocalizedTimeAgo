@@ -79,6 +79,21 @@ llmbench:
   # Comma-separated name=baseURL pairs. A "9router" provider is appended automatically when nineRouter.enabled.
   providers: "snapp=https://ai.snapp.tech/v1"
   judge: "snapp:anthropic/claude-opus-5.5"
+  # Kept out of the model list while nineRouter.enabled, because 9router already routes to it; the judge still
+  # calls it directly so grading does not depend on 9router.
+  hiddenProviders: "snapp"
+  # Scheduled health checks and benchmarks that keep a 9router combo filled with the best models.
+  # Needs nineRouter.enabled and the ninerouter-dashboard-password key in llmbench.secretName.
+  agent:
+    enabled: true
+    combo: snapp-combo
+    size: 5
+    # Always first in the combo while healthy; never benchmarked (it is the judge).
+    pinned: snapp/anthropic/claude-opus-5.5
+    # propose: changes wait for approval on the page; auto: applied straight to 9router.
+    mode: propose
+    healthEvery: 1h
+    benchmark: "sat 03:00"
   secretKeys:
     accessToken: llmbench-access-token
     snappKey: llmbench-key-snapp

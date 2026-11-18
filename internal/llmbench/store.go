@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -19,6 +20,8 @@ const (
 )
 
 const historyLimit = 50
+
+var errNoReference = errors.New("no cached reference")
 
 // Run is one saved benchmark run; Data holds the full JSON payload the page renders.
 type Run struct {
@@ -46,7 +49,7 @@ type Reference struct {
 func (Reference) TableName() string { return "llmbench_references" }
 
 // Models lists the tables the migrate command must create.
-func Models() []any { return []any{&Run{}, &Reference{}} }
+func Models() []any { return []any{&Run{}, &Reference{}, &AgentState{}} }
 
 // Store persists runs and reference answers in Postgres.
 type Store struct{ db *gorm.DB }
@@ -129,11 +132,14 @@ func (s *Store) LatestSpeed(ctx context.Context) (map[string]SpeedResult, error)
 
 // Reference returns the cached reference answer for a task.
 func (s *Store) Reference(ctx context.Context, taskID string) (*Reference, error) {
-	var r Reference
-	if err := s.db.WithContext(ctx).Where("task_id = ?", taskID).First(&r).Error; err != nil {
+	var refs []Reference
+	if err := s.db.WithContext(ctx).Where("task_id = ?", taskID).Limit(1).Find(&refs).Error; err != nil {
 		return nil, fmt.Errorf("load reference: %w", err)
 	}
-	return &r, nil
+	if len(refs) == 0 {
+		return nil, errNoReference
+	}
+	return &refs[0], nil
 }
 
 // SaveReference inserts or replaces a reference answer.

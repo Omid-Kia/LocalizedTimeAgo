@@ -26,6 +26,7 @@ const (
 	heartbeat     = 10 * time.Second
 	maxModels     = 60
 	maxWorkers    = 16
+	maxRepeats    = 5
 	testParallel  = 2
 	modelsTimeout = 20 * time.Second
 )
@@ -42,7 +43,8 @@ type Handler struct {
 	tasks     []Task
 	runner    *Runner
 	speedBusy atomic.Bool
-	qualBusy  atomic.Bool
+	agent     *Agent
+	agentErr  string
 }
 
 // New validates the configuration and builds the handler.
@@ -60,10 +62,38 @@ func New(ctx context.Context, cfg Config, db *gorm.DB) (*Handler, error) {
 	if cfg.AuthOff {
 		logrus.Warn("llmbench: access token disabled (LLMBENCH_AUTH=off); anyone who can reach /bench can start runs")
 	}
-	return &Handler{
+	h := &Handler{
 		cfg: cfg, providers: providers, store: store, tasks: tasks, runner: runner,
 		engine: NewEngine(providers, runner, store, cfg.Judge, tasks),
-	}, nil
+	}
+	h.startAgent(ctx, db)
+	return h, nil
+}
+
+func (h *Handler) startAgent(ctx context.Context, db *gorm.DB) {
+	ac, err := AgentConfigFromEnv()
+	if !ac.Enabled {
+		return
+	}
+	if err != nil {
+		h.agentErr = err.Error()
+		logrus.WithError(err).Error("llmbench agent disabled: invalid configuration")
+		return
+	}
+	var admin *RouterAdmin
+	for _, p := range h.cfg.Providers {
+		if p.Name == ac.Provider {
+			admin = NewRouterAdmin(p.BaseURL, ac.Password)
+		}
+	}
+	if admin == nil {
+		h.agentErr = fmt.Sprintf("agent provider %q is not configured", ac.Provider)
+		logrus.Error("llmbench agent disabled: " + h.agentErr)
+		return
+	}
+	h.agent = NewAgent(ac, h.cfg.Judge, h.providers, h.engine, h.store, db, admin)
+	h.agent.Start(ctx)
+	logrus.WithFields(logrus.Fields{"combo": ac.Combo, "mode": ac.Mode, "provider": ac.Provider}).Info("llmbench agent started")
 }
 
 // Register mounts the page and the token-protected API on e.
@@ -79,6 +109,53 @@ func (h *Handler) Register(e *echo.Echo) {
 	g.GET("/quality/history", h.history(RunQuality))
 	g.GET("/quality/history/:id", h.runData(RunQuality))
 	g.GET("/quality/run", h.qualityRun)
+	g.GET("/agent", h.agentStatus)
+	g.POST("/agent/run/:job", h.agentRun)
+	g.POST("/agent/apply", h.agentApply)
+	g.POST("/agent/mode", h.agentMode)
+}
+
+func (h *Handler) agentStatus(c echo.Context) error {
+	if h.agent == nil {
+		return c.JSON(http.StatusOK, map[string]any{"enabled": false, "error": h.agentErr})
+	}
+	return c.JSON(http.StatusOK, h.agent.Status(c.Request().Context()))
+}
+
+func (h *Handler) agentRun(c echo.Context) error {
+	if h.agent == nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "agent is not enabled"})
+	}
+	if !h.agent.Trigger(c.Request().Context(), c.Param("job")) {
+		return c.JSON(http.StatusConflict, map[string]string{"error": "unknown job or another agent job is running"})
+	}
+	return c.JSON(http.StatusAccepted, map[string]string{"started": c.Param("job")})
+}
+
+func (h *Handler) agentApply(c echo.Context) error {
+	if h.agent == nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "agent is not enabled"})
+	}
+	if err := h.agent.ApplyProposal(c.Request().Context()); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+	}
+	return c.JSON(http.StatusOK, map[string]string{"applied": "ok"})
+}
+
+func (h *Handler) agentMode(c echo.Context) error {
+	if h.agent == nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "agent is not enabled"})
+	}
+	var body struct {
+		Mode string `json:"mode"`
+	}
+	if err := c.Bind(&body); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid body"})
+	}
+	if err := h.agent.SetMode(c.Request().Context(), body.Mode); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+	}
+	return c.JSON(http.StatusOK, map[string]string{"mode": body.Mode})
 }
 
 func (h *Handler) auth(next echo.HandlerFunc) echo.HandlerFunc {
@@ -103,7 +180,9 @@ func (h *Handler) models(c echo.Context) error {
 	ids, warns := h.providers.ListModels(ctx)
 	names := make([]string, 0, len(h.cfg.Providers))
 	for _, p := range h.cfg.Providers {
-		names = append(names, p.Name)
+		if !p.Hidden {
+			names = append(names, p.Name)
+		}
 	}
 	return c.JSON(http.StatusOK, map[string]any{
 		"models": ids, "warnings": warns, "base": strings.Join(names, " + "), "prompt": DefaultSpeedPrompt,
@@ -179,22 +258,24 @@ func (h *Handler) speedRun(c echo.Context) error {
 }
 
 func (h *Handler) qualityRun(c echo.Context) error {
-	if !h.qualBusy.CompareAndSwap(false, true) {
+	if !h.engine.TryLock() {
 		return c.JSON(http.StatusConflict, map[string]string{"error": "a quality run is already in progress"})
 	}
-	defer h.qualBusy.Store(false)
+	defer h.engine.Unlock()
 	models := splitList(c.QueryParam("models"), maxModels)
 	if c.QueryParam("baseline") != "0" && !contains(models, h.cfg.Judge) {
 		models = append(models, h.cfg.Judge)
 	}
 	taskIDs := splitList(c.QueryParam("tasks"), len(h.tasks))
 	workers := intParam(c, "workers", 6, 1, maxWorkers)
+	repeats := intParam(c, "repeats", 1, 1, maxRepeats)
 	ctx := context.WithoutCancel(c.Request().Context())
 	sse := newSSE(c)
 	defer sse.close()
-	tasks, results := h.engine.Run(ctx, models, taskIDs, workers, sse.emit)
-	data := map[string]any{"at": time.Now().Format(time.DateTime), "judge": h.cfg.Judge, "race": h.runner.Race(), "tasks": tasks, "results": results}
-	summary := map[string]any{"models": len(models), "tasks": len(tasks)}
+	tasks, results := h.engine.Run(ctx, models, taskIDs, workers, repeats, sse.emit)
+	data := map[string]any{"at": time.Now().Format(time.DateTime), "judge": h.cfg.Judge, "race": h.runner.Race(),
+		"repeats": repeats, "tasks": tasks, "results": results}
+	summary := map[string]any{"models": len(models), "tasks": len(tasks), "repeats": repeats}
 	id, err := h.store.SaveRun(ctx, RunQuality, summary, data)
 	if err != nil {
 		logrus.WithError(err).Error("llmbench: save quality run")

@@ -19,7 +19,22 @@ data:
   LLMBENCH_ENABLED: "true"
   LLMBENCH_PROVIDERS: {{ include "url-shortener.llmbenchProviders" . | quote }}
   LLMBENCH_JUDGE: {{ .Values.llmbench.judge | quote }}
+  {{- if and .Values.nineRouter.enabled .Values.llmbench.hiddenProviders }}
+  LLMBENCH_HIDDEN_PROVIDERS: {{ .Values.llmbench.hiddenProviders | quote }}
+  {{- end }}
   LLMBENCH_WORKDIR: /scratch
+  {{- with .Values.llmbench.agent }}
+  {{- if and .enabled $.Values.nineRouter.enabled }}
+  LLMBENCH_AGENT_ENABLED: "true"
+  LLMBENCH_AGENT_PROVIDER: "9router"
+  LLMBENCH_AGENT_COMBO: {{ .combo | quote }}
+  LLMBENCH_AGENT_SIZE: {{ .size | quote }}
+  LLMBENCH_AGENT_PINNED: {{ .pinned | quote }}
+  LLMBENCH_AGENT_MODE: {{ .mode | quote }}
+  LLMBENCH_AGENT_HEALTH_EVERY: {{ .healthEvery | quote }}
+  LLMBENCH_AGENT_BENCHMARK: {{ .benchmark | quote }}
+  {{- end }}
+  {{- end }}
   {{- if not .Values.llmbench.auth }}
   LLMBENCH_AUTH: "off"
   {{- end }}

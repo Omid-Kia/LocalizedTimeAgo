@@ -124,6 +124,33 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
 #tip b { display: block; margin-bottom: 4px; font-size: 12px; }
 #tip .r { display: flex; justify-content: space-between; gap: 16px; color: var(--ink-2); }
 #tip .r span:last-child { color: var(--ink); font-variant-numeric: tabular-nums; }
+.board { width: 100%; }
+.board th, .board td { padding: 7px 8px; }
+.board td.bm, .board th.bm { text-align: left; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+.board th { cursor: default; }
+.board td.ov { white-space: nowrap; }
+.board .ovbar { display: inline-block; width: 90px; height: 8px; background: var(--track); border-radius: 4px; vertical-align: middle; margin-right: 8px; overflow: hidden; }
+.board .ovbar span { display: block; height: 100%; background: var(--bar); border-radius: 0 4px 4px 0; }
+.board td.ov b { display: inline-block; min-width: 26px; text-align: right; font-size: 15px; }
+.board tr.ref td { color: var(--ink-2); }
+.how { font-size: 13px; color: var(--ink-2); margin-top: 12px; }
+.how p { margin: 6px 0; } .how code { font: 12px ui-monospace, Menlo, monospace; background: var(--surface-2); padding: 1px 4px; border-radius: 4px; }
+.how table { width: auto; margin: 6px 0; } .how td, .how th { text-align: left; white-space: normal; padding: 4px 10px 4px 0; border: 0; }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
+.combo { list-style: none; margin: 8px 0 0; padding: 0; counter-reset: c; }
+.combo li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.combo li::before { counter-increment: c; content: counter(c); width: 18px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.combo li .sc { margin-left: auto; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.combo li.add { background: color-mix(in srgb, var(--good) 10%, transparent); }
+.combo li.rem { text-decoration: line-through; color: var(--ink-3); }
+.cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.btn.small { padding: 6px 10px; font-size: 13px; }
+.btn.ghost { background: var(--surface-2); color: var(--ink); }
+.hist { list-style: none; padding: 0; margin: 0; font-size: 13px; }
+.hist li { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.hist .when { color: var(--ink-3); font-size: 12px; }
+.hist .chg { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
+@media (max-width: 860px) { .cols2 { grid-template-columns: 1fr; } }
 .hidden { display: none !important; }
 @media (max-width: 860px) {
   .layout { grid-template-columns: 1fr; }
@@ -137,7 +164,7 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
 <body>
 <header>
   <h1>LLM Bench</h1>
-  <div class="tabs" id="tabs"><button data-v="speed" class="on">Speed</button><button data-v="quality">Quality</button></div>
+  <div class="tabs" id="tabs"><button data-v="speed" class="on">Speed</button><button data-v="quality">Quality</button><button data-v="agent">Agent</button></div>
   <span class="meta" id="base">connecting…</span>
 </header>
 <div class="layout">
@@ -170,10 +197,22 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
         <div class="list" id="tasks" style="max-height:26vh;margin-top:4px"></div>
       </div>
       <label class="check"><input type="checkbox" id="baseline" checked> Include Opus as baseline (reuses its reference answers)</label>
-      <label class="f">Parallel requests<input type="number" id="qworkers" value="6" min="1" max="24"></label>
+      <div class="row3" style="grid-template-columns:1fr 1fr">
+        <label class="f">Parallel requests<input type="number" id="qworkers" value="6" min="1" max="24"></label>
+        <label class="f">Repeats per task<input type="number" id="qrepeats" value="1" min="1" max="5" title="Run each task several times to measure consistency"></label>
+      </div>
       <div class="note" id="qcost">Pick models and tasks.</div>
       <button class="btn" id="qrun" disabled>Run quality benchmark</button>
       <label class="f">Past quality runs<select id="qhist"><option value="">—</option></select></label>
+    </div>
+    <div class="ctl hidden" id="agentCtl">
+      <div class="note" id="agMeta">Loading agent…</div>
+      <label class="f">Combo changes
+        <div class="seg" id="agMode"><button data-m="propose">Propose, I apply</button><button data-m="auto">Apply automatically</button></div>
+      </label>
+      <button class="btn ghost" id="agHealth">Run health check now</button>
+      <button class="btn ghost" id="agBench">Run benchmark now</button>
+      <div class="note">A benchmark grades every healthy chat model on the agent's task set, ≈ one model call plus one Opus judge call per model per task. It normally runs on the weekly schedule.</div>
     </div>
   </aside>
 
@@ -213,10 +252,27 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
       <div class="status"><span id="qstat">Pick models and tasks, then run. Opus 5.5 writes reference answers and judges every answer.</span><span id="qelapsed"></span></div>
     </div>
     <div class="tiles">
-      <div class="tile"><div class="k">Best model</div><div class="v" id="qBest">–</div><div class="s" id="qBestS">&nbsp;</div></div>
+      <div class="tile"><div class="k">Best overall score</div><div class="v" id="qBest">–</div><div class="s" id="qBestS">&nbsp;</div></div>
       <div class="tile"><div class="k">Opus baseline</div><div class="v" id="qRef">–</div><div class="s" id="qRefS">&nbsp;</div></div>
       <div class="tile"><div class="k">Hidden tests passed</div><div class="v" id="qTests">–</div><div class="s" id="qTestsS">&nbsp;</div></div>
       <div class="tile"><div class="k">Answers graded</div><div class="v" id="qDone">–</div><div class="s" id="qDoneS">&nbsp;</div></div>
+    </div>
+    <div class="card">
+      <h2>Overall score</h2>
+      <div class="sub">1–100 per model: quality, reliability, speed and token use combined. Parts are 0–100; higher is better.</div>
+      <div style="overflow-x:auto"><table class="board" id="board"></table></div>
+      <div class="empty" id="boardEmpty">No results yet.</div>
+      <details class="how"><summary>How the score is calculated</summary>
+        <p>Overall is a <b>weighted geometric mean</b> of four parts, so one weak part pulls the total down hard: a fast model with wrong answers cannot score well.</p>
+        <table>
+          <tr><th>Part</th><th>Weight</th><th>0–100 from</th></tr>
+          <tr><td>Quality</td><td>50%</td><td>average task score as % of Opus 5.5's (capped at 100); without the baseline, average score × 10. Code tasks: 60% hidden tests + 40% judge.</td></tr>
+          <tr><td>Reliability</td><td>20%</td><td>share of answers without an API error × consistency. Consistency = 1 − (average spread of a task's scores across repeats ÷ 5); needs repeats ≥ 2, otherwise 1.</td></tr>
+          <tr><td>Speed</td><td>15%</td><td><code>100 × 20 / (20 + median seconds per answer)</code>: 5s → 80, 20s → 50, 60s → 25.</td></tr>
+          <tr><td>Token use</td><td>15%</td><td><code>100 × 1000 / (1000 + average output tokens per answer)</code>: 250 → 80, 1,000 → 50, 3,000 → 25. Stands in for cost until per-model prices are known.</td></tr>
+        </table>
+        <p><code>overall = exp(0.5·ln Q + 0.2·ln R + 0.15·ln S + 0.15·ln T)</code>, rounded and clamped to 1–100. Speed and token use are absolute, so a model's score does not depend on which other models are in the run. Quality is relative to Opus in the same run.</p>
+      </details>
     </div>
     <div class="card">
       <div class="chead">
@@ -229,8 +285,10 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
       <div class="empty" id="qbarsEmpty">No results yet.</div>
     </div>
     <div class="card">
-      <h2>Quality vs speed</h2>
-      <div class="sub">Quality from this run; tokens/s from the latest speed run of each model. Top right is best.</div>
+      <div class="chead">
+        <div><h2 id="scTitle">Quality vs speed</h2><div class="sub" id="scSub">Quality from this run; tokens/s from the latest speed run of each model. Top right is best.</div></div>
+        <div class="seg" id="xmode"><button data-x="tps" class="on">Tokens/s</button><button data-x="tokens">Tokens per answer</button><button data-x="secs">Time per answer</button></div>
+      </div>
       <div id="scatter"></div>
       <div class="empty hidden" id="scatterEmpty">Run a speed benchmark for these models to fill this chart.</div>
     </div>
@@ -240,6 +298,36 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
       <div class="legend" id="heatLegend"></div>
     </div>
     <div class="card detail hidden" id="detail"></div>
+  </main>
+
+  <main id="agentView" class="hidden">
+    <div class="status"><span id="agStat">Loading…</span><span id="agNext"></span></div>
+    <div class="tiles">
+      <div class="tile"><div class="k">Combo health</div><div class="v" id="aCombo">–</div><div class="s" id="aComboS">&nbsp;</div></div>
+      <div class="tile"><div class="k">Healthy chat models</div><div class="v" id="aHealthy">–</div><div class="s" id="aHealthyS">&nbsp;</div></div>
+      <div class="tile"><div class="k">Last benchmark</div><div class="v" id="aBench">–</div><div class="s" id="aBenchS">&nbsp;</div></div>
+      <div class="tile"><div class="k">Mode</div><div class="v" id="aMode">–</div><div class="s" id="aModeS">&nbsp;</div></div>
+    </div>
+    <div class="card">
+      <div class="chead"><div><h2 id="agComboTitle">Combo</h2><div class="sub" id="agComboSub"></div></div>
+        <button class="btn small hidden" id="agApply">Apply proposal</button></div>
+      <div class="cols2">
+        <div><div class="sub" style="margin:0">Now in 9router</div><ol class="combo" id="agNow"></ol></div>
+        <div><div class="sub" style="margin:0" id="agWantLbl">Agent would use</div><ol class="combo" id="agWant"></ol></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="chead"><div><h2>Ranking</h2><div class="sub" id="agRankSub">From the last scheduled benchmark. Opus is the judge, so it is not ranked; it is always put first in the combo while healthy.</div></div>
+        <button class="btn small ghost hidden" id="agOpenRun">Open run</button></div>
+      <div style="overflow-x:auto"><table class="board" id="agRank"></table></div>
+      <div class="empty" id="agRankEmpty">No benchmark yet. It runs on the schedule, or use “Run benchmark now”.</div>
+    </div>
+    <div class="cols2">
+      <div class="card"><h2>Health</h2><div class="sub" id="agHealthSub"></div>
+        <div style="overflow-x:auto;max-height:420px"><table id="agHealthTbl"></table></div></div>
+      <div class="card"><h2>History</h2><div class="sub">Proposed and applied combo changes, newest first.</div>
+        <ul class="hist" id="agHist"></ul><div class="empty" id="agHistEmpty">No changes yet.</div></div>
+    </div>
   </main>
 </div>
 <div id="tip"></div>
@@ -262,6 +350,13 @@ function askToken(msg) {
   const t = prompt(msg || "Access token for LLM Bench:"); if (t == null) throw new Error("access token required");
   _tok = t.trim(); try { localStorage.setItem("bench.token", _tok); } catch {}
 }
+async function apiPost(path, body) {
+  const r = await fetch(API + path, { method: "POST", headers: { "X-Bench-Token": token(), "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  if (r.status === 401) { askToken("Access token was rejected. Enter it again:"); return apiPost(path, body); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || r.statusText);
+  return d;
+}
 async function api(path, retry = true) {
   const r = await fetch(API + path, { headers: { "X-Bench-Token": token() } });
   if (r.status === 401 && retry) { askToken("Access token was rejected. Enter it again:"); return api(path, false); }
@@ -273,7 +368,7 @@ const store = { get(k) { try { return localStorage.getItem(k); } catch { return 
                 set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 const S = { view: "speed", models: [], selected: new Set(),
   sp: { results: [], metric: "tps", sortK: "tps", sortAsc: false, es: null, t0: 0, total: 0 },
-  qa: { tasks: [], judge: "", selTasks: new Set(), results: [], runTasks: [], metric: "pct", es: null, t0: 0, total: 0, sel: null, speed: {} } };
+  qa: { tasks: [], judge: "", selTasks: new Set(), results: [], runTasks: [], metric: "pct", es: null, t0: 0, total: 0, sel: null, speed: {}, xmode: "tps" } };
 
 /* ---------- shared: tabs, models, tooltip ---------- */
 function setView(v) {
@@ -281,7 +376,12 @@ function setView(v) {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
   $("#speedView").classList.toggle("hidden", v !== "speed"); $("#speedCtl").classList.toggle("hidden", v !== "speed");
   $("#qualityView").classList.toggle("hidden", v !== "quality"); $("#qualityCtl").classList.toggle("hidden", v !== "quality");
+  $("#agentView").classList.toggle("hidden", v !== "agent"); $("#agentCtl").classList.toggle("hidden", v !== "agent");
+  document.querySelector(".layout aside > .f").classList.toggle("hidden", v === "agent");
+  document.querySelector(".layout aside > .links").classList.toggle("hidden", v === "agent");
+  $("#models").classList.toggle("hidden", v === "agent");
   if (v === "quality") renderQuality();
+  if (v === "agent") loadAgent();
 }
 function groupOf(id) { const [prov, rest = ""] = id.split(/:(.*)/s); const p = rest.split("/"); const v = p.length > 2 ? p[1] : p.length === 2 ? p[0] : "other"; return prov + " · " + v; }
 function renderModels() {
@@ -307,8 +407,9 @@ function updateSel() {
   $("#qrun").disabled = !S.selected.size || !S.qa.selTasks.size || !!S.qa.es;
   store.set("bench.sel", JSON.stringify([...S.selected]));
   const m = [...S.selected].filter((x) => x !== S.qa.judge).length + ($("#baseline").checked ? 1 : 0), t = S.qa.selTasks.size;
-  const cand = [...S.selected].filter((x) => x !== S.qa.judge).length;
-  $("#qcost").textContent = t ? `${m * t} answers to grade · ≈${cand * t} candidate calls + ${m * t} Opus judge calls (+ up to ${t} Opus reference calls, cached after the first run)` : "Pick at least one task.";
+  const cand = [...S.selected].filter((x) => x !== S.qa.judge).length, rep = Math.min(Math.max(+$("#qrepeats").value || 1, 1), 5);
+  const graded = cand * t * rep + (m - cand) * t;
+  $("#qcost").textContent = t ? `${graded} answers to grade · ≈${cand * t * rep} candidate calls + ${graded} Opus judge calls (+ up to ${t} Opus reference calls, cached after the first run)` : "Pick at least one task.";
 }
 function tip(e, html) {
   const t = $("#tip"); t.innerHTML = html; t.style.display = "block";
@@ -397,25 +498,74 @@ function renderTasks() {
   });
   updateSel();
 }
+const SCORE = { w: { q: 0.5, r: 0.2, s: 0.15, t: 0.15 }, speedHalf: 20, tokenHalf: 1000 };
+const mean = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+const median = (a) => { if (!a.length) return null; const v = [...a].sort((x, y) => x - y), m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
+const stdev = (a) => { if (a.length < 2) return null; const m = mean(a); return Math.sqrt(a.reduce((acc, x) => acc + (x - m) ** 2, 0) / (a.length - 1)); };
+function overallScore(p) {
+  let ws = 0, acc = 0;
+  for (const k of ["q", "r", "s", "t"]) { if (p[k] == null) continue; ws += SCORE.w[k]; acc += SCORE.w[k] * Math.log(Math.max(p[k], 1)); }
+  return ws ? Math.min(100, Math.max(1, Math.round(Math.exp(acc / ws)))) : null;
+}
+// aggregate groups results per model: task scores are averaged over repeats first, so repeats never bias the mean.
 function aggregate() {
   const by = {};
   for (const r of S.qa.results) {
-    const a = (by[r.model] ||= { model: r.model, n: 0, sum: 0, tp: 0, tt: 0, fails: 0, js: 0, jn: 0 });
-    if (!r.ok || r.score == null) { a.fails++; continue; } a.n++; a.sum += r.score;
+    const a = (by[r.model] ||= { model: r.model, attempts: 0, fails: 0, tasks: {}, tokens: [], secs: [], tp: 0, tt: 0, js: 0, jn: 0 });
+    a.attempts++;
+    if (!r.ok || r.score == null) { a.fails++; continue; }
+    (a.tasks[r.task] ||= []).push(r.score);
+    if (r.tokens) a.tokens.push(r.tokens);
+    if (r.secs) a.secs.push(r.secs);
     if (r.tests) { a.tp += r.tests.passed; a.tt += r.tests.total; }
     if (r.judge?.score != null) { a.js += r.judge.score; a.jn++; }
   }
-  const out = Object.values(by).filter((a) => a.n).map((a) => ({ ...a, avg: a.sum / a.n, tests: a.tt ? a.tp / a.tt : null, javg: a.jn ? a.js / a.jn : null }));
-  const ref = out.find((a) => a.model === S.qa.judge);
-  out.forEach((a) => a.pct = ref && ref.avg > 0 ? (a.avg / ref.avg) * 100 : null);
-  return { rows: out, ref };
+  const all = Object.values(by).map((a) => {
+    const lists = Object.values(a.tasks), sds = lists.map(stdev).filter((x) => x != null);
+    return { ...a, n: lists.reduce((acc, x) => acc + x.length, 0), avg: mean(lists.map(mean)), sum: 0,
+      sd: sds.length ? mean(sds) : null, success: a.attempts ? (a.attempts - a.fails) / a.attempts : 0,
+      tokAvg: mean(a.tokens), secMed: median(a.secs), tests: a.tt ? a.tp / a.tt : null, javg: a.jn ? a.js / a.jn : null };
+  });
+  const ref = all.find((a) => a.model === S.qa.judge && a.avg != null);
+  for (const a of all) {
+    a.pct = ref && ref.avg > 0 && a.avg != null ? (a.avg / ref.avg) * 100 : null;
+    const consistency = a.sd == null ? 1 : Math.max(0, 1 - a.sd / 5);
+    a.consistency = a.sd == null ? null : consistency;
+    a.parts = {
+      q: a.avg == null ? 0 : a.pct != null ? Math.min(100, a.pct) : a.avg * 10,
+      r: 100 * a.success * consistency,
+      s: a.secMed == null ? null : (100 * SCORE.speedHalf) / (SCORE.speedHalf + a.secMed),
+      t: a.tokAvg == null ? null : (100 * SCORE.tokenHalf) / (SCORE.tokenHalf + a.tokAvg),
+    };
+    a.overall = overallScore(a.parts);
+  }
+  return { rows: all.filter((a) => a.n), all, ref };
+}
+function renderBoard(all) {
+  const qa = S.qa, list = [...all].sort((a, b) => (b.overall ?? 0) - (a.overall ?? 0));
+  const f = (v) => v == null ? "–" : Math.round(v);
+  $("#boardEmpty").style.display = list.length ? "none" : "block";
+  $("#board").innerHTML = !list.length ? "" : `<thead><tr><th>#</th><th class="bm">Model</th><th>Overall</th><th>Quality</th><th>Reliability</th><th>Speed</th><th>Token use</th><th>Tokens/answer</th><th>Time/answer</th><th>API errors</th><th>Spread</th></tr></thead><tbody>` +
+    list.map((a, i) => `<tr class="${a.model === qa.judge ? "ref" : ""}" data-i="${i}"><td>${i + 1}</td><td class="bm" title="${esc(a.model)}">${esc(a.model)}${a.model === qa.judge ? " ★" : ""}</td>
+      <td class="ov"><span class="ovbar"><span style="width:${a.overall ?? 0}%"></span></span><b>${a.overall ?? "–"}</b></td>
+      <td>${f(a.parts.q)}</td><td>${f(a.parts.r)}</td><td>${f(a.parts.s)}</td><td>${f(a.parts.t)}</td>
+      <td>${a.tokAvg == null ? "–" : Math.round(a.tokAvg)}</td><td>${a.secMed == null ? "–" : a.secMed.toFixed(1) + "s"}</td>
+      <td>${a.fails ? `${a.fails}/${a.attempts}` : "0"}</td><td>${a.sd == null ? "–" : "±" + a.sd.toFixed(1)}</td></tr>`).join("") + "</tbody>";
+  $("#board").querySelectorAll("tbody tr").forEach((tr) => {
+    const a = list[tr.dataset.i];
+    tr.onmousemove = (e) => tip(e, `<b>${esc(a.model)}</b>` + row("Overall", a.overall ?? "–") +
+      row("Quality", (a.pct != null ? a.pct.toFixed(0) + "% of Opus · " : "") + (a.avg != null ? a.avg.toFixed(2) + "/10" : "–")) +
+      row("Answers OK", `${a.attempts - a.fails}/${a.attempts}`) + (a.sd != null ? row("Score spread", "±" + a.sd.toFixed(2)) : "") +
+      row("Median time", a.secMed == null ? "–" : a.secMed.toFixed(1) + "s") + row("Avg tokens", a.tokAvg == null ? "–" : Math.round(a.tokAvg)) +
+      (a.tests != null ? row("Hidden tests", `${a.tp}/${a.tt}`) : ""));
+    tr.onmouseleave = hideTip;
+  });
 }
 function renderQuality() {
-  const qa = S.qa, { rows, ref } = aggregate();
+  const qa = S.qa, { rows, all, ref } = aggregate();
   const set = (id, v, s) => { $(id).textContent = v; $(id + "S").textContent = s || " "; };
-  const cands = rows.filter((r) => r.model !== qa.judge).sort((a, b) => b.avg - a.avg);
-  const best = cands[0];
-  set("#qBest", best ? (best.pct != null ? best.pct.toFixed(0) + "%" : best.avg.toFixed(1)) : "–", best ? `${best.model} · ${best.avg.toFixed(2)}/10` : "");
+  const best = all.filter((r) => r.model !== qa.judge && r.overall != null).sort((a, b) => b.overall - a.overall)[0];
+  set("#qBest", best ? String(best.overall) : "–", best ? `${best.model}` + (best.pct != null ? ` · quality ${best.pct.toFixed(0)}% of Opus` : "") : "");
   set("#qRef", ref ? ref.avg.toFixed(2) : "–", ref ? "Opus 5.5 score /10 (self-judged)" : "baseline not included");
   const tp = rows.reduce((s, r) => s + r.tp, 0), tt = rows.reduce((s, r) => s + r.tt, 0);
   set("#qTests", tt ? Math.round((tp / tt) * 100) + "%" : "–", tt ? `${tp} of ${tt} hidden tests, all models` : "");
@@ -434,12 +584,18 @@ function renderQuality() {
     `<b>${esc(r.model)}</b>` + row("Score", r.avg.toFixed(2) + " / 10") + (r.pct != null ? row("vs Opus", r.pct.toFixed(0) + "%") : "") +
     (r.tests != null ? row("Hidden tests", `${r.tp}/${r.tt}`) : "") + (r.javg != null ? row("Judge avg", r.javg.toFixed(2)) : "") +
     row("Tasks graded", r.n) + (r.fails ? row("Not graded (API error)", r.fails) : ""), refVal);
+  renderBoard(all);
   renderScatter(rows);
   renderHeat(rows);
 }
 function renderScatter(rows) {
   const qa = S.qa, el = $("#scatter");
-  const pts = rows.filter((r) => qa.speed[r.model]).map((r) => ({ r, x: qa.speed[r.model].tps, y: r.pct ?? r.avg * 10 }));
+  const XM = { tps: { t: "Quality vs speed", sub: "Quality from this run; tokens/s from the latest speed run of each model. Top right is best.", lbl: "tokens/s →", get: (r) => qa.speed[r.model]?.tps, fmt: (v) => v.toFixed(0) },
+    tokens: { t: "Quality vs token use", sub: "Average output tokens per answer in this run. Top left is best: same quality for fewer tokens.", lbl: "output tokens per answer →", get: (r) => r.tokAvg, fmt: (v) => v.toFixed(0) },
+    secs: { t: "Quality vs answer time", sub: "Median seconds per answer in this run. Top left is best.", lbl: "seconds per answer →", get: (r) => r.secMed, fmt: (v) => v.toFixed(0) + "s" } }[qa.xmode];
+  $("#scTitle").textContent = XM.t; $("#scSub").textContent = XM.sub;
+  $("#scatterEmpty").textContent = qa.xmode === "tps" ? "Run a speed benchmark for these models to fill this chart." : "No token or timing data in this run.";
+  const pts = rows.filter((r) => XM.get(r) != null).map((r) => ({ r, x: XM.get(r), y: r.pct ?? r.avg * 10 }));
   $("#scatterEmpty").classList.toggle("hidden", pts.length > 0); el.classList.toggle("hidden", !pts.length);
   if (!pts.length) return;
   const W = Math.max(320, el.clientWidth || 600), H = 300, pad = { l: 44, r: 16, t: 12, b: 34 };
@@ -447,8 +603,8 @@ function renderScatter(rows) {
   const X = (v) => pad.l + (v / xmax) * (W - pad.l - pad.r), Y = (v) => H - pad.b - ((v - ymin) / (ymax - ymin)) * (H - pad.t - pad.b);
   let g = "";
   for (let i = 0; i <= 4; i++) { const yv = ymin + ((ymax - ymin) * i) / 4; g += `<line class="grid" x1="${pad.l}" x2="${W - pad.r}" y1="${Y(yv)}" y2="${Y(yv)}"/><text x="${pad.l - 6}" y="${Y(yv) + 4}" text-anchor="end">${yv.toFixed(0)}%</text>`; }
-  for (let i = 0; i <= 4; i++) { const xv = (xmax * i) / 4; g += `<text x="${X(xv)}" y="${H - pad.b + 16}" text-anchor="middle">${xv.toFixed(0)}</text>`; }
-  g += `<text x="${(W + pad.l) / 2}" y="${H - 4}" text-anchor="middle">tokens/s →</text>`;
+  for (let i = 0; i <= 4; i++) { const xv = (xmax * i) / 4; g += `<text x="${X(xv)}" y="${H - pad.b + 16}" text-anchor="middle">${XM.fmt(xv)}</text>`; }
+  g += `<text x="${(W + pad.l) / 2}" y="${H - 4}" text-anchor="middle">${XM.lbl}</text>`;
   const top = new Set([...pts].sort((a, b) => b.y - a.y).slice(0, 5).map((p) => p.r.model));
   pts.forEach((p, i) => {
     g += `<circle class="pt${p.r.model === qa.judge ? " ref" : ""}" data-i="${i}" cx="${X(p.x)}" cy="${Y(p.y)}" r="6"/>`;
@@ -460,32 +616,38 @@ function renderScatter(rows) {
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}">${g}</svg>`;
   el.querySelectorAll(".pt").forEach((c) => {
     const p = pts[c.dataset.i];
-    c.onmousemove = (e) => tip(e, `<b>${esc(p.r.model)}</b>` + row("Quality", p.r.pct != null ? p.r.pct.toFixed(0) + "% of Opus" : p.r.avg.toFixed(2) + "/10") + row("Tokens/s", p.x.toFixed(1)) + row("First token", qa.speed[p.r.model].ttft.toFixed(2) + "s"));
+    const sp = qa.speed[p.r.model];
+    c.onmousemove = (e) => tip(e, `<b>${esc(p.r.model)}</b>` + row("Overall", p.r.overall ?? "–") + row("Quality", p.r.pct != null ? p.r.pct.toFixed(0) + "% of Opus" : p.r.avg.toFixed(2) + "/10") +
+      (sp ? row("Tokens/s", sp.tps.toFixed(1)) + row("First token", sp.ttft.toFixed(2) + "s") : "") +
+      row("Tokens/answer", p.r.tokAvg == null ? "–" : Math.round(p.r.tokAvg)) + row("Time/answer", p.r.secMed == null ? "–" : p.r.secMed.toFixed(1) + "s"));
     c.onmouseleave = hideTip;
   });
 }
 function renderHeat(rows) {
   const qa = S.qa, tasks = qa.runTasks.length ? qa.runTasks : qa.tasks.filter((t) => qa.selTasks.has(t.id));
-  const cell = {}; qa.results.forEach((r) => cell[r.model + "|" + r.task] = r);
+  const cell = {}; qa.results.forEach((r) => (cell[r.model + "|" + r.task] ||= []).push(r));
+  const okOf = (l) => l.filter((r) => r.ok && r.score != null);
   const ms = [...rows].sort((a, b) => b.avg - a.avg);
   if (!ms.length) { $("#heat").innerHTML = `<tr><td class="empty" style="width:auto;cursor:default">No results yet.</td></tr>`; $("#heatLegend").innerHTML = ""; return; }
   let h = `<tr><th class="mh"></th>${tasks.map((t) => `<th data-t="${t.id}" title="${esc(t.title)}">${t.id.slice(0, 2)}</th>`).join("")}<th>avg</th></tr>`;
   ms.forEach((m) => {
     h += `<tr><th class="mh" title="${esc(m.model)}">${esc(m.model === qa.judge ? m.model + " ★" : m.model)}</th>`;
     tasks.forEach((t) => {
-      const r = cell[m.model + "|" + t.id], key = m.model + "|" + t.id, sel = qa.sel === key ? " sel" : "";
-      if (!r) h += `<td class="na${sel}" title="pending">·</td>`;
-      else if (!r.ok || r.score == null) h += `<td class="na${sel}" data-k="${esc(key)}">✕</td>`;
-      else { const b = bin(r.score); h += `<td class="${sel.trim()}" data-k="${esc(key)}" style="background:var(--q${b});color:var(--q${b}-ink)">${r.score.toFixed(1)}</td>`; }
+      const l = cell[m.model + "|" + t.id], key = m.model + "|" + t.id, sel = qa.sel === key ? " sel" : "";
+      if (!l) { h += `<td class="na${sel}" title="pending">·</td>`; return; }
+      const ok = okOf(l);
+      if (!ok.length) h += `<td class="na${sel}" data-k="${esc(key)}">✕</td>`;
+      else { const v = mean(ok.map((r) => r.score)), b = bin(v); h += `<td class="${sel.trim()}" data-k="${esc(key)}" style="background:var(--q${b});color:var(--q${b}-ink)">${v.toFixed(1)}</td>`; }
     });
     h += `<td class="avg">${m.avg.toFixed(1)}</td></tr>`;
   });
   $("#heat").innerHTML = h;
   $("#heat").querySelectorAll("td[data-k]").forEach((td) => {
-    const r = cell[td.dataset.k];
-    td.onclick = () => { qa.sel = td.dataset.k; renderHeat(rows); showDetail(r); };
+    const l = cell[td.dataset.k], ok = okOf(l), r = ok[0] || l[0];
+    td.onclick = () => { qa.sel = td.dataset.k; renderHeat(rows); showDetail(r, l); };
     td.onmousemove = (e) => tip(e, `<b>${esc(r.model)}</b>${esc(qa.tasks.find((t) => t.id === r.task)?.title || r.task)}` +
-      (r.ok ? row("Score", r.score?.toFixed(2)) + (r.tests ? row("Tests", `${r.tests.passed}/${r.tests.total}`) : "") + row("Judge", r.judge?.score ?? "–") : row("Error", esc(r.err))));
+      (ok.length ? row(l.length > 1 ? "Mean score" : "Score", mean(ok.map((x) => x.score)).toFixed(2)) + (l.length > 1 ? row("Repeats", l.map((x) => x.ok && x.score != null ? x.score.toFixed(1) : "✕").join(", ")) : "") +
+        (r.tests ? row("Tests", `${r.tests.passed}/${r.tests.total}`) : "") + row("Judge", r.judge?.score ?? "–") : row("Error", esc(r.err))));
     td.onmouseleave = hideTip;
   });
   $("#heat").querySelectorAll("th[data-t]").forEach((th) => {
@@ -495,7 +657,7 @@ function renderHeat(rows) {
   $("#heatLegend").innerHTML = ["0–2", "2–4", "4–6", "6–8", "8–10"].map((l, i) => `<span><span class="sw" style="background:var(--q${i + 1})"></span>${l}</span>`).join("") +
     `<span><span class="sw" style="background:repeating-linear-gradient(45deg,var(--surface-2) 0 3px,transparent 3px 6px);border:1px solid var(--border)"></span>failed / pending</span><span>★ reference model</span>`;
 }
-function showDetail(r) {
+function showDetail(r, reps = [r]) {
   const qa = S.qa, t = qa.tasks.find((x) => x.id === r.task) || { title: r.task, rubric: [] }, d = $("#detail");
   d.classList.remove("hidden");
   if (!r.ok) { d.innerHTML = `<h3>${esc(r.model)} · ${esc(t.title)}</h3><div class="reason">✕ API error: ${esc(r.err)}</div>`; return; }
@@ -505,7 +667,8 @@ function showDetail(r) {
   d.innerHTML = `<h3>${esc(r.model)} · ${esc(t.id.slice(0, 2))} ${esc(t.title)}</h3>
     <div class="kv"><span>Score <b>${r.score?.toFixed(2)}</b> / 10</span>
       ${r.tests ? `<span>Hidden tests <b>${r.tests.passed}/${r.tests.total}</b></span>` : ""}
-      <span>Judge <b>${j.score ?? "–"}</b> / 10</span><span>Answer time <b>${(r.secs || 0).toFixed(1)}s</b></span><span>Tokens <b>${r.tokens ?? "–"}</b></span></div>
+      <span>Judge <b>${j.score ?? "–"}</b> / 10</span><span>Answer time <b>${(r.secs || 0).toFixed(1)}s</b></span><span>Tokens <b>${r.tokens ?? "–"}</b></span>
+      ${reps.length > 1 ? `<span>Repeats <b>${reps.map((x) => x.ok && x.score != null ? x.score.toFixed(1) : "✕").join(", ")}</b> (showing #${(r.rep ?? 0) + 1})</span>` : ""}</div>
     <div class="reason">${esc(j.reasoning || "")}</div>
     <ul class="cl">${cl}</ul>
     ${r.tests ? `<details open><summary>Test output</summary><pre>${esc(r.tests.output)}</pre></details>` : ""}
@@ -516,7 +679,7 @@ function showDetail(r) {
 function startQuality() {
   const qa = S.qa; qa.results = []; qa.sel = null; $("#detail").classList.add("hidden");
   qa.runTasks = qa.tasks.filter((t) => qa.selTasks.has(t.id)); renderQuality();
-  const p = new URLSearchParams({ models: [...S.selected].join(","), tasks: [...qa.selTasks].join(","), workers: $("#qworkers").value, baseline: $("#baseline").checked ? "1" : "0" });
+  const p = new URLSearchParams({ models: [...S.selected].join(","), tasks: [...qa.selTasks].join(","), workers: $("#qworkers").value, repeats: $("#qrepeats").value, baseline: $("#baseline").checked ? "1" : "0" });
   qa.t0 = Date.now(); qa.total = 0;
   const es = new EventSource(API + "/quality/run?" + p + "&token=" + encodeURIComponent(token())); qa.es = es; updateSel(); $("#qrun").textContent = "Running…";
   const tick = setInterval(() => { $("#qelapsed").textContent = ((Date.now() - qa.t0) / 1000).toFixed(0) + "s"; }, 500);
@@ -534,14 +697,84 @@ function startQuality() {
 }
 async function loadQualityHistory() {
   const h = await (await api("/quality/history")).json();
-  $("#qhist").innerHTML = `<option value="">—</option>` + h.map((x) => `<option value="${x.id}">${x.at} · ${x.models} models · ${x.tasks} tasks</option>`).join("");
+  $("#qhist").innerHTML = `<option value="">—</option>` + h.map((x) => `<option value="${x.id}">${x.at} · ${x.models} models · ${x.tasks} tasks${x.repeats > 1 ? " · ×" + x.repeats : ""}</option>`).join("");
 }
 async function openQualityRun(id) {
   const d = await (await api("/quality/history/" + id)).json(); if (d.error) return;
   const qa = S.qa; $("#qhist").value = id; qa.results = d.results; qa.total = d.results.length; qa.sel = null;
   qa.runTasks = d.tasks.map((t) => qa.tasks.find((x) => x.id === t.id) || t);
   $("#detail").classList.add("hidden"); $("#qprog").style.width = "100%";
-  $("#qstat").textContent = `Viewing saved run ${d.at} · judge ${d.judge}`; $("#qelapsed").textContent = ""; renderQuality();
+  $("#qstat").textContent = `Viewing saved run ${d.at} · judge ${d.judge}` + (d.repeats > 1 ? ` · ${d.repeats} repeats per task` : ""); $("#qelapsed").textContent = ""; renderQuality();
+}
+
+/* ---------- agent ---------- */
+const fmtTime = (t) => { if (!t || t.startsWith("0001")) return "never"; const d = new Date(t); return d.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }); };
+const ago = (t) => { if (!t || t.startsWith("0001")) return "never"; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+let agentTimer = null;
+async function loadAgent() {
+  clearTimeout(agentTimer);
+  let a; try { a = await (await api("/agent")).json(); } catch (e) { $("#agStat").textContent = "Agent unreachable: " + e.message; return; }
+  S.agent = a; renderAgent(a);
+  if (S.view === "agent") agentTimer = setTimeout(loadAgent, a.running ? 5000 : 30000);
+}
+function renderAgent(a) {
+  if (!a.enabled) {
+    $("#agStat").textContent = "The agent is not enabled" + (a.error ? ": " + a.error : " (set LLMBENCH_AGENT_ENABLED=true).");
+    $("#agMeta").textContent = "Agent disabled."; return;
+  }
+  const health = a.health?.results || [], hmap = Object.fromEntries(health.map((h) => [h.model, h]));
+  const ranked = a.ranking?.scores || [], prefix = a.config.provider + ":";
+  const score = Object.fromEntries(ranked.map((s) => [s.model.startsWith(prefix) ? s.model.slice(prefix.length) : s.model, s.overall]));
+  const set = (id, v, sub) => { $(id).textContent = v; $(id + "S").textContent = sub || "\u00a0"; };
+  $("#agStat").textContent = a.running ? `Running: ${a.running}…` : a.lastError ? "⚠ " + a.lastError : "Idle.";
+  $("#agNext").textContent = `Next health check ${fmtTime(a.nextHealth)} · next benchmark ${fmtTime(a.nextBenchmark)}`;
+  $("#agMeta").innerHTML = `Combo <b>${esc(a.config.combo)}</b> in ${esc(a.config.provider)} · ${a.config.size} ranked models` +
+    (a.config.pinned ? ` + <b>${esc(a.config.pinned.split("/").pop())}</b> pinned first` : "") + `<br>Health every ${esc(a.healthEvery)} · benchmark ${esc(a.schedule)} · ${a.config.tasks.length} tasks` +
+    (a.passwordSet ? "" : `<br>⚠ 9router dashboard password not set, so combos can't be read or changed (Secret key <code>ninerouter-dashboard-password</code>).`);
+  document.querySelectorAll("#agMode button").forEach((b) => b.classList.toggle("on", b.dataset.m === a.mode));
+  $("#agHealth").disabled = $("#agBench").disabled = !!a.running;
+
+  const now = a.combo || [], up = now.filter((m) => hmap[m]?.ok).length;
+  set("#aCombo", a.combo ? `${up}/${now.length}` : "–", a.combo ? (up === now.length ? "all members healthy" : `${now.length - up} member(s) down`) : (a.comboError || "combo not readable"));
+  const ok = health.filter((h) => h.ok).length;
+  set("#aHealthy", health.length ? `${ok}/${health.length}` : "–", a.health?.at ? "checked " + ago(a.health.at) : "no health check yet");
+  set("#aBench", a.ranking?.at && !a.ranking.at.startsWith("0001") ? ago(a.ranking.at) : "–", ranked.length ? `${ranked.length} models ranked` : "no benchmark yet");
+  set("#aMode", a.mode === "auto" ? "Automatic" : "Propose", a.mode === "auto" ? "changes are applied to 9router" : "changes wait for your approval");
+
+  const li = (m, cls) => { const h = hmap[m]; const dot = h ? (h.ok ? "--good" : "--crit") : "--ink-3";
+    return `<li class="${cls || ""}"><span class="dot" style="background:var(${dot})" title="${h ? (h.ok ? "healthy" : esc(h.err)) : "not checked"}"></span>${esc(m)}<span class="sc">${score[m] != null ? score[m] : m === a.config.pinned ? "pinned" : ""}</span></li>`; };
+  const want = a.proposal?.to || a.desired || [];
+  $("#agComboTitle").textContent = `Combo · ${a.config.combo}`;
+  $("#agComboSub").textContent = a.proposal ? `Proposal from ${fmtTime(a.proposal.at)} (${a.proposal.reason}) waiting for approval.` : want.length && JSON.stringify(want) === JSON.stringify(now) ? "9router already matches the agent's choice." : "";
+  $("#agNow").innerHTML = now.length ? now.map((m) => li(m, want.length && !want.includes(m) ? "rem" : "")).join("") : `<li>${esc(a.comboError || "—")}</li>`;
+  $("#agWantLbl").textContent = a.proposal ? "Proposed" : "Agent would use";
+  $("#agWant").innerHTML = want.length ? want.map((m) => li(m, !now.includes(m) ? "add" : "")).join("") : "<li>— (needs a benchmark)</li>";
+  $("#agApply").classList.toggle("hidden", !a.proposal);
+
+  $("#agRankEmpty").style.display = ranked.length ? "none" : "block";
+  $("#agOpenRun").classList.toggle("hidden", !a.ranking?.runId);
+  const inCombo = new Set(now), f = (v) => v == null ? "–" : Math.round(v);
+  $("#agRank").innerHTML = !ranked.length ? "" : `<thead><tr><th>#</th><th class="bm">Model</th><th>Overall</th><th>Quality</th><th>Reliability</th><th>Speed</th><th>Token use</th><th>Health</th></tr></thead><tbody>` +
+    ranked.map((s, i) => { const m = s.model.startsWith(prefix) ? s.model.slice(prefix.length) : s.model, h = hmap[m];
+      return `<tr><td>${i + 1}</td><td class="bm" title="${esc(m)}">${esc(m)}${inCombo.has(m) ? ` <span class="pill">in combo</span>` : ""}</td>
+        <td class="ov"><span class="ovbar"><span style="width:${s.overall}%"></span></span><b>${s.overall}</b></td>
+        <td>${f(s.parts.q)}</td><td>${f(s.parts.r)}</td><td>${f(s.parts.s)}</td><td>${f(s.parts.t)}</td>
+        <td><span class="badge"><span class="dot" style="background:var(${h ? (h.ok ? "--good" : "--crit") : "--ink-3"})"></span>${h ? (h.ok ? "✓" : "✕") : "?"}</span></td></tr>`; }).join("") + "</tbody>";
+
+  const hs = [...health].sort((x, y) => (x.ok - y.ok) || x.model.localeCompare(y.model));
+  $("#agHealthSub").textContent = a.health?.at && !a.health.at.startsWith("0001") ? `Checked ${fmtTime(a.health.at)}, failing first.` : "No health check yet.";
+  $("#agHealthTbl").innerHTML = !hs.length ? "" : `<thead><tr><th>Model</th><th>Status</th><th>Time</th></tr></thead><tbody>` +
+    hs.map((h) => `<tr><td title="${esc(h.model)}">${esc(h.model)}</td><td style="text-align:left"><span class="badge"><span class="dot" style="background:var(${h.ok ? "--good" : "--crit"})"></span>${h.ok ? "✓ OK" : "✕ Down"}</span>${h.ok ? "" : `<div class="err">${esc(h.err)}</div>`}</td><td>${h.secs ? h.secs.toFixed(1) + "s" : "–"}</td></tr>`).join("") + "</tbody>";
+
+  const hist = a.history || [];
+  $("#agHistEmpty").style.display = hist.length ? "none" : "block";
+  $("#agHist").innerHTML = hist.map((c) => `<li><div><b>${c.applied ? "✓ Applied" : c.err ? "✕ Failed" : "◐ Proposed"}</b> · ${esc(c.reason)} · by ${esc(c.by)} <span class="when">${fmtTime(c.at)}</span></div>
+    <div class="chg">− ${esc((c.from || []).join(", ") || "—")}<br>+ ${esc((c.to || []).join(", "))}</div>${c.err ? `<div class="err">${esc(c.err)}</div>` : ""}</li>`).join("");
+}
+async function agentAction(fn, confirmMsg) {
+  if (confirmMsg && !confirm(confirmMsg)) return;
+  try { await fn(); } catch (e) { alert(e.message); }
+  loadAgent();
 }
 
 /* ---------- wiring ---------- */
@@ -549,7 +782,14 @@ document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => setVi
 $("#q").oninput = renderModels;
 $("#selVisible").onclick = () => { document.querySelectorAll("#models .m").forEach((l) => S.selected.add(l.title)); renderModels(); };
 $("#selNone").onclick = () => { S.selected.clear(); renderModels(); };
-$("#run").onclick = startSpeed; $("#qrun").onclick = startQuality; $("#baseline").onchange = updateSel;
+$("#agHealth").onclick = () => agentAction(() => apiPost("/agent/run/health"));
+$("#agBench").onclick = () => agentAction(() => apiPost("/agent/run/benchmark"), "Benchmark every healthy chat model now? This makes roughly one model call plus one Opus judge call per model per task and can take an hour.");
+$("#agApply").onclick = () => agentAction(() => apiPost("/agent/apply"), "Write the proposed models into the 9router combo now?");
+$("#agOpenRun").onclick = () => { setView("quality"); openQualityRun(S.agent.ranking.runId); };
+document.querySelectorAll("#agMode button").forEach((b) => b.onclick = () => agentAction(() => apiPost("/agent/mode", { mode: b.dataset.m }),
+  b.dataset.m === "auto" ? "Let the agent change the 9router combo automatically after health checks and benchmarks?" : null));
+$("#run").onclick = startSpeed; $("#qrun").onclick = startQuality; $("#baseline").onchange = updateSel; $("#qrepeats").oninput = updateSel;
+document.querySelectorAll("#xmode button").forEach((b) => b.onclick = () => { document.querySelectorAll("#xmode button").forEach((x) => x.classList.toggle("on", x === b)); S.qa.xmode = b.dataset.x; renderScatter(aggregate().rows); });
 $("#hist").onchange = (e) => e.target.value && openSpeedRun(e.target.value);
 $("#qhist").onchange = (e) => e.target.value && openQualityRun(e.target.value);
 $("#tAll").onclick = () => { S.qa.tasks.forEach((t) => S.qa.selTasks.add(t.id)); store.set("bench.tasks", JSON.stringify([...S.qa.selTasks])); renderTasks(); };
@@ -573,9 +813,10 @@ addEventListener("resize", () => { if (S.view === "quality") renderScatter(aggre
     renderModels(); renderTasks();
     await Promise.all([loadSpeedHistory(), loadQualityHistory(), loadSpeedLatest()]);
     const h = location.hash.slice(1);
-    if (h.startsWith("q-")) { setView("quality"); openQualityRun(h.slice(2)); }
+    if (h === "agent" || h === "quality" || h === "speed") setView(h);
+    else if (h.startsWith("q-")) { setView("quality"); openQualityRun(h.slice(2)); }
     else if (h) openSpeedRun(h);
-    else setView(store.get("bench.view") === "quality" ? "quality" : "speed");
+    else setView(["quality", "agent"].includes(store.get("bench.view")) ? store.get("bench.view") : "speed");
   } catch (e) { $("#base").textContent = "backend unreachable: " + e.message; }
 })();
 </script>

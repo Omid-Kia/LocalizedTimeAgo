@@ -102,7 +102,7 @@ func TestConfigFromEnv(t *testing.T) {
 	t.Setenv("LLMBENCH_KEY_9ROUTER", "k2")
 	c := ConfigFromEnv()
 	require.True(t, c.Enabled)
-	require.Equal(t, []Provider{{"snapp", "https://gw/v1", "k1"}, {"9router", "http://localhost:20128/v1", "k2"}}, c.Providers)
+	require.Equal(t, []Provider{{"snapp", "https://gw/v1", "k1", false}, {"9router", "http://localhost:20128/v1", "k2", false}}, c.Providers)
 	require.Equal(t, "snapp:"+defaultJudge, c.Judge)
 	require.NoError(t, c.Validate())
 
@@ -125,11 +125,32 @@ func TestConfigDefaultProvider(t *testing.T) {
 	t.Setenv("LLMBENCH_PROVIDERS", "")
 	t.Setenv("LLMBENCH_API_KEY", "key")
 	c := ConfigFromEnv()
-	require.Equal(t, []Provider{{defaultProvider, defaultBaseURL, "key"}}, c.Providers)
+	require.Equal(t, []Provider{{defaultProvider, defaultBaseURL, "key", false}}, c.Providers)
+}
+
+func TestHiddenProviders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"m1"}]}`))
+	}))
+	defer srv.Close()
+	t.Setenv("LLMBENCH_PROVIDERS", "snapp="+srv.URL+",9router="+srv.URL)
+	t.Setenv("LLMBENCH_KEY_SNAPP", "k")
+	t.Setenv("LLMBENCH_HIDDEN_PROVIDERS", "snapp")
+	c := ConfigFromEnv()
+	require.True(t, c.Providers[0].Hidden)
+	require.False(t, c.Providers[1].Hidden)
+
+	p := NewProviders(c.Providers)
+	ids, warns := p.ListModels(context.Background())
+	require.Empty(t, warns)
+	require.Equal(t, []string{"9router:m1"}, ids, "hidden provider stays out of the list")
+	_, model, err := p.Resolve("snapp:anthropic/claude-opus-5.5")
+	require.NoError(t, err, "hidden provider still serves the judge")
+	require.Equal(t, "anthropic/claude-opus-5.5", model)
 }
 
 func TestProvidersResolve(t *testing.T) {
-	p := NewProviders([]Provider{{"snapp", "http://x", "k"}})
+	p := NewProviders([]Provider{{Name: "snapp", BaseURL: "http://x", APIKey: "k"}})
 	_, model, err := p.Resolve("snapp:zai/glm-5.3")
 	require.NoError(t, err)
 	require.Equal(t, "zai/glm-5.3", model)

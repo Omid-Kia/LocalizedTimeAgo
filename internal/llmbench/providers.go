@@ -10,17 +10,25 @@ import (
 // Providers routes "<provider>:<model>" IDs to the client of that provider.
 type Providers struct {
 	order   []string
+	hidden  map[string]bool
 	clients map[string]*Client
 }
 
 // NewProviders builds one client per configured provider.
 func NewProviders(ps []Provider) *Providers {
-	p := &Providers{clients: map[string]*Client{}}
+	p := &Providers{clients: map[string]*Client{}, hidden: map[string]bool{}}
 	for _, pr := range ps {
 		p.order = append(p.order, pr.Name)
+		p.hidden[pr.Name] = pr.Hidden
 		p.clients[pr.Name] = NewClient(pr.BaseURL, pr.APIKey)
 	}
 	return p
+}
+
+// Client returns the named provider's client.
+func (p *Providers) Client(name string) (*Client, bool) {
+	c, ok := p.clients[name]
+	return c, ok
 }
 
 // Resolve splits a qualified model ID into the provider client and the provider's own model ID.
@@ -36,15 +44,22 @@ func (p *Providers) Resolve(id string) (*Client, string, error) {
 	return c, model, nil
 }
 
-// ListModels returns qualified model IDs from every reachable provider, plus one warning per unreachable provider.
+// ListModels returns qualified model IDs from every reachable, visible provider, plus one warning per
+// unreachable provider.
 func (p *Providers) ListModels(ctx context.Context) ([]string, []string) {
 	type res struct {
 		ids []string
 		err error
 	}
-	out := make([]res, len(p.order))
+	var visible []string
+	for _, name := range p.order {
+		if !p.hidden[name] {
+			visible = append(visible, name)
+		}
+	}
+	out := make([]res, len(visible))
 	var wg sync.WaitGroup
-	for i, name := range p.order {
+	for i, name := range visible {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -54,7 +69,7 @@ func (p *Providers) ListModels(ctx context.Context) ([]string, []string) {
 	}
 	wg.Wait()
 	var ids, warns []string
-	for i, name := range p.order {
+	for i, name := range visible {
 		if out[i].err != nil {
 			warns = append(warns, fmt.Sprintf("%s unreachable: %v", name, out[i].err))
 			continue

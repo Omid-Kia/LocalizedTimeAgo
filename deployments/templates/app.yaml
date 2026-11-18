@@ -121,6 +121,12 @@ spec:
                   name: {{ .Values.llmbench.secretName }}
                   key: {{ .Values.llmbench.secretKeys.nineRouterKey }}
                   optional: true
+            - name: LLMBENCH_NINEROUTER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.llmbench.secretName }}
+                  key: ninerouter-dashboard-password
+                  optional: true
             {{- end }}
             {{- end }}
           resources:

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -53,6 +54,7 @@ type Verdict struct {
 type QualityResult struct {
 	Model  string      `json:"model"`
 	Task   string      `json:"task"`
+	Rep    int         `json:"rep"`
 	Kind   string      `json:"kind"`
 	OK     bool        `json:"ok"`
 	Err    string      `json:"err,omitempty"`
@@ -66,6 +68,7 @@ type QualityResult struct {
 
 // Engine runs quality benchmarks: candidates answer tasks, hidden tests run, and the judge grades.
 type Engine struct {
+	busy      atomic.Bool
 	providers *Providers
 	runner    *Runner
 	store     *Store
@@ -78,8 +81,15 @@ func NewEngine(p *Providers, r *Runner, s *Store, judge string, tasks []Task) *E
 	return &Engine{providers: p, runner: r, store: s, judge: judge, tasks: tasks}
 }
 
-// Run grades every model on every selected task and reports progress through emit.
-func (e *Engine) Run(ctx context.Context, models, taskIDs []string, workers int, emit func(string, any)) ([]Task, []QualityResult) {
+// TryLock reserves the engine for one quality run at a time, manual or scheduled.
+func (e *Engine) TryLock() bool { return e.busy.CompareAndSwap(false, true) }
+
+// Unlock releases the engine.
+func (e *Engine) Unlock() { e.busy.Store(false) }
+
+// Run grades every model on every selected task repeats times and reports progress through emit.
+// The judge model answers each task once, because its answer is the cached reference.
+func (e *Engine) Run(ctx context.Context, models, taskIDs []string, workers, repeats int, emit func(string, any)) ([]Task, []QualityResult) {
 	tasks := e.selectTasks(taskIDs)
 	emit("phase", map[string]any{"phase": "reference", "total": len(tasks)})
 	refs := make([]*Reference, len(tasks))
@@ -103,11 +113,18 @@ func (e *Engine) Run(ctx context.Context, models, taskIDs []string, workers int,
 	type cell struct {
 		model string
 		task  Task
+		rep   int
 	}
 	var cells []cell
 	for _, t := range ready {
 		for _, m := range models {
-			cells = append(cells, cell{m, t})
+			n := max(repeats, 1)
+			if m == e.judge {
+				n = 1
+			}
+			for rep := 0; rep < n; rep++ {
+				cells = append(cells, cell{m, t, rep})
+			}
 		}
 	}
 	emit("phase", map[string]any{"phase": "evaluate", "total": len(cells)})
@@ -116,6 +133,7 @@ func (e *Engine) Run(ctx context.Context, models, taskIDs []string, workers int,
 	results := make([]QualityResult, 0, len(cells))
 	pool(ctx, len(cells), workers, func(i int) {
 		r := e.evaluate(ctx, cells[i].model, cells[i].task, byTask[cells[i].task.ID])
+		r.Rep = cells[i].rep
 		mu.Lock()
 		results = append(results, r)
 		mu.Unlock()
