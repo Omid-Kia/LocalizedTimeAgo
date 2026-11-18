@@ -26,6 +26,7 @@ type Provider struct {
 // Config holds the benchmark settings, read from LLMBENCH_* environment variables.
 type Config struct {
 	Enabled     bool
+	AuthOff     bool
 	Providers   []Provider
 	AccessToken string
 	Judge       string
@@ -42,6 +43,7 @@ type Config struct {
 func ConfigFromEnv() Config {
 	c := Config{
 		Enabled:     os.Getenv("LLMBENCH_ENABLED") == "true",
+		AuthOff:     os.Getenv("LLMBENCH_AUTH") == "off",
 		AccessToken: os.Getenv("LLMBENCH_ACCESS_TOKEN"),
 		GoBin:       getenv("LLMBENCH_GO", "go"),
 		WorkDir:     getenv("LLMBENCH_WORKDIR", os.TempDir()),
@@ -68,22 +70,23 @@ func ConfigFromEnv() Config {
 	return c
 }
 
-// Validate reports whether the configuration is complete enough to serve the benchmark safely.
+// Validate reports whether the configuration is complete enough to serve the benchmark.
+// Only the judge's provider must have an API key; other providers may be configured later.
 func (c Config) Validate() error {
-	if len(c.AccessToken) < minTokenLen {
-		return errors.New("LLMBENCH_ACCESS_TOKEN must be at least 16 characters")
+	if !c.AuthOff && len(c.AccessToken) < minTokenLen {
+		return errors.New("LLMBENCH_ACCESS_TOKEN must be at least 16 characters (or set LLMBENCH_AUTH=off)")
 	}
 	if len(c.Providers) == 0 {
 		return errors.New("no providers configured")
 	}
-	for _, p := range c.Providers {
-		if p.APIKey == "" {
-			return fmt.Errorf("provider %q has no API key (set LLMBENCH_KEY_%s or LLMBENCH_KEY_FILE_%s)", p.Name, envName(p.Name), envName(p.Name))
-		}
-	}
 	name, _, ok := strings.Cut(c.Judge, ":")
 	if !ok || !c.hasProvider(name) {
 		return fmt.Errorf("LLMBENCH_JUDGE %q must be <provider>:<model> with a configured provider", c.Judge)
+	}
+	for _, p := range c.Providers {
+		if p.Name == name && p.APIKey == "" {
+			return fmt.Errorf("judge provider %q has no API key (set LLMBENCH_KEY_%s or LLMBENCH_KEY_FILE_%s)", p.Name, envName(p.Name), envName(p.Name))
+		}
 	}
 	return nil
 }

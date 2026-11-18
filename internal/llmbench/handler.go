@@ -57,6 +57,9 @@ func New(ctx context.Context, cfg Config, db *gorm.DB) (*Handler, error) {
 	providers := NewProviders(cfg.Providers)
 	store := NewStore(db)
 	runner := NewRunner(ctx, cfg.GoBin, cfg.WorkDir, testParallel)
+	if cfg.AuthOff {
+		logrus.Warn("llmbench: access token disabled (LLMBENCH_AUTH=off); anyone who can reach /bench can start runs")
+	}
 	return &Handler{
 		cfg: cfg, providers: providers, store: store, tasks: tasks, runner: runner,
 		engine: NewEngine(providers, runner, store, cfg.Judge, tasks),
@@ -80,6 +83,9 @@ func (h *Handler) Register(e *echo.Echo) {
 
 func (h *Handler) auth(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
+		if h.cfg.AuthOff {
+			return next(c)
+		}
 		tok := c.Request().Header.Get(tokenHeader)
 		if tok == "" {
 			tok = c.QueryParam("token")

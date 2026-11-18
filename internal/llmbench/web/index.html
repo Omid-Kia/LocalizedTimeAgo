@@ -263,7 +263,6 @@ function askToken(msg) {
   _tok = t.trim(); try { localStorage.setItem("bench.token", _tok); } catch {}
 }
 async function api(path, retry = true) {
-  if (!token()) askToken();
   const r = await fetch(API + path, { headers: { "X-Bench-Token": token() } });
   if (r.status === 401 && retry) { askToken("Access token was rejected. Enter it again:"); return api(path, false); }
   if (r.status === 409) { alert((await r.json()).error); throw new Error("busy"); }

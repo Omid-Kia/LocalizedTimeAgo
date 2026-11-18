@@ -106,11 +106,19 @@ func TestConfigFromEnv(t *testing.T) {
 	require.Equal(t, "snapp:"+defaultJudge, c.Judge)
 	require.NoError(t, c.Validate())
 
+	t.Setenv("LLMBENCH_KEY_9ROUTER", "")
+	require.NoError(t, ConfigFromEnv().Validate(), "a non-judge provider may have no key yet")
+	t.Setenv("LLMBENCH_KEY_SNAPP", "")
+	require.Error(t, ConfigFromEnv().Validate(), "the judge provider needs a key")
+	t.Setenv("LLMBENCH_KEY_SNAPP", "k1")
+
 	t.Setenv("LLMBENCH_JUDGE", "missing:model")
 	require.Error(t, ConfigFromEnv().Validate())
 	t.Setenv("LLMBENCH_JUDGE", "")
 	t.Setenv("LLMBENCH_ACCESS_TOKEN", "short")
 	require.Error(t, ConfigFromEnv().Validate())
+	t.Setenv("LLMBENCH_AUTH", "off")
+	require.NoError(t, ConfigFromEnv().Validate(), "no token needed with auth off")
 }
 
 func TestConfigDefaultProvider(t *testing.T) {
@@ -218,6 +226,11 @@ func TestAuth(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Equal(t, "snapp:j", body.Judge)
 	require.Len(t, body.Tasks, 16)
+
+	h.cfg.AuthOff = true
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path+"/api/quality/tasks", nil))
+	require.Equal(t, http.StatusOK, rec.Code, "auth off lets requests through without a token")
 }
 
 // TestTaskHarness proves every hidden test passes on its reference solution and that the
