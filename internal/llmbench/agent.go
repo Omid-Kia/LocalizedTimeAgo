@@ -610,31 +610,59 @@ func Rank(scores []ModelScore, spec ComboSpec) []ModelScore {
 	return out
 }
 
-// Desired builds a combo: the pinned model first when the spec pins it and it is healthy, then the best healthy
-// models for the spec's ranking.
-func (a *Agent) Desired(spec ComboSpec, r Ranking, h HealthReport) []string {
-	healthy := map[string]bool{}
-	for _, x := range h.Results {
-		if x.OK {
-			healthy[x.Model] = true
-		}
-	}
+// Lineup is the combo the latest ranking calls for, ignoring current health: the pinned model first when the
+// spec pins it, then the spec's best ranked models.
+func (a *Agent) Lineup(spec ComboSpec, r Ranking) []string {
 	var out []string
-	pinned := spec.Pinned && a.cfg.Pinned != "" && healthy[a.cfg.Pinned] && strings.Contains(a.cfg.Pinned, spec.Match)
-	if pinned {
+	if spec.Pinned && a.cfg.Pinned != "" && strings.Contains(a.cfg.Pinned, spec.Match) {
 		out = append(out, a.cfg.Pinned)
 	}
-	prefix := a.cfg.Provider + ":"
+	ranked := 0
 	for _, s := range Rank(r.Scores, spec) {
-		if len(out) >= spec.Size+boolInt(pinned) {
+		if ranked >= spec.Size {
 			break
 		}
-		m := strings.TrimPrefix(s.Model, prefix)
-		if healthy[m] && m != a.cfg.Pinned && !slices.Contains(out, m) {
+		m := strings.TrimPrefix(s.Model, a.cfg.Provider+":")
+		if m != a.cfg.Pinned && !slices.Contains(out, m) {
 			out = append(out, m)
+			ranked++
 		}
 	}
 	return out
+}
+
+// HealthAdjust is what should run in 9router right now: the lineup with every unhealthy member replaced, in its
+// position, by the next best healthy model for the spec. An unhealthy pinned model is left out without a stand-in.
+// Members return as soon as a health check sees them healthy again. Models the health check did not cover are kept.
+func (a *Agent) HealthAdjust(spec ComboSpec, lineup []string, r Ranking, h HealthReport) []string {
+	status := map[string]bool{}
+	for _, x := range h.Results {
+		status[x.Model] = x.OK
+	}
+	healthy := func(m string) bool { ok, checked := status[m]; return ok || !checked }
+	var standIns []string
+	for _, s := range Rank(r.Scores, spec) {
+		m := strings.TrimPrefix(s.Model, a.cfg.Provider+":")
+		if m != a.cfg.Pinned && healthy(m) && !slices.Contains(lineup, m) {
+			standIns = append(standIns, m)
+		}
+	}
+	out := make([]string, 0, len(lineup))
+	for _, m := range lineup {
+		switch {
+		case healthy(m):
+			out = append(out, m)
+		case m != a.cfg.Pinned && len(standIns) > 0:
+			out = append(out, standIns[0])
+			standIns = standIns[1:]
+		}
+	}
+	return out
+}
+
+// Desired is what the agent would run for a spec given a ranking and health: the ranking's lineup, health-adjusted.
+func (a *Agent) Desired(spec ComboSpec, r Ranking, h HealthReport) []string {
+	return a.HealthAdjust(spec, a.Lineup(spec, r), r, h)
 }
 
 func (a *Agent) reconcile(ctx context.Context, reason string) error {
@@ -642,7 +670,7 @@ func (a *Agent) reconcile(ctx context.Context, reason string) error {
 	var h HealthReport
 	a.load(ctx, "ranking", &r)
 	a.load(ctx, "health", &h)
-	if len(r.Scores) == 0 || !a.admin.Configured() {
+	if !a.admin.Configured() {
 		return nil
 	}
 	var errs []error
@@ -654,30 +682,78 @@ func (a *Agent) reconcile(ctx context.Context, reason string) error {
 	return errors.Join(errs...)
 }
 
+// reconcileCombo keeps one agent combo in shape. A ranking that calls for a different lineup is proposed, or
+// adopted in auto mode. Health changes are applied straight away in every mode: down members are swapped for
+// stand-ins and swapped back once they recover.
 func (a *Agent) reconcileCombo(ctx context.Context, spec ComboSpec, r Ranking, h HealthReport, reason string) error {
-	desired := a.Desired(spec, r, h)
-	if len(desired) == 0 {
-		return errors.New("no healthy ranked model fits this combo, left unchanged")
+	current, err := a.admin.Combo(ctx, spec.Name)
+	if errors.Is(err, errComboNotFound) {
+		current, err = &Combo{Name: spec.Name}, nil
 	}
-	current, err := a.admin.EnsureCombo(ctx, spec.Name)
 	if err != nil {
 		return err
 	}
-	if slices.Equal(current.Models, desired) {
-		a.clear(ctx, "proposal:"+spec.Name)
+	var lineup []string
+	if !a.load(ctx, "lineup:"+spec.Name, &lineup) {
+		lineup = current.Models
+		a.save(ctx, "lineup:"+spec.Name, lineup)
+	}
+	why := "health check"
+	if len(r.Scores) > 0 {
+		if want := a.Lineup(spec, r); len(want) > 0 && !slices.Equal(want, lineup) {
+			p := Proposal{Combo: spec.Name, At: time.Now(), Reason: reason, From: lineup, To: want}
+			if a.Mode(ctx) == ModeAuto {
+				lineup, why = want, reason
+				a.save(ctx, "lineup:"+spec.Name, lineup)
+				a.clear(ctx, "proposal:"+spec.Name)
+			} else {
+				var prev Proposal
+				if !a.load(ctx, "proposal:"+spec.Name, &prev) || !slices.Equal(prev.To, want) {
+					a.save(ctx, "proposal:"+spec.Name, p)
+					a.record(ctx, Change{Proposal: p, By: "agent"})
+				}
+			}
+		} else {
+			a.clear(ctx, "proposal:"+spec.Name)
+		}
+	}
+	if len(lineup) == 0 {
 		return nil
 	}
-	p := Proposal{Combo: spec.Name, At: time.Now(), Reason: reason, From: current.Models, To: desired}
-	if a.Mode(ctx) == ModeAuto {
-		return a.apply(ctx, p, "agent")
+	effective := a.HealthAdjust(spec, lineup, r, h)
+	if len(effective) == 0 {
+		return errors.New("no healthy model for this combo, left unchanged")
 	}
-	var prev Proposal
-	if a.load(ctx, "proposal:"+spec.Name, &prev) && slices.Equal(prev.To, desired) {
+	if slices.Equal(effective, current.Models) {
 		return nil
 	}
-	a.save(ctx, "proposal:"+spec.Name, p)
-	a.record(ctx, Change{Proposal: p, By: "agent"})
-	return nil
+	if why == "health check" {
+		why = describeSwap(lineup, effective)
+	}
+	return a.write(ctx, Proposal{Combo: spec.Name, At: time.Now(), Reason: why, From: current.Models, To: effective}, "agent")
+}
+
+// describeSwap explains a health-driven change in a history entry.
+func describeSwap(lineup, effective []string) string {
+	var down, in []string
+	for _, m := range lineup {
+		if !slices.Contains(effective, m) {
+			down = append(down, m)
+		}
+	}
+	for _, m := range effective {
+		if !slices.Contains(lineup, m) {
+			in = append(in, m)
+		}
+	}
+	switch {
+	case len(down) == 0:
+		return "health: all lineup members back"
+	case len(in) == 0:
+		return "health: " + strings.Join(down, ", ") + " down"
+	default:
+		return "health: " + strings.Join(down, ", ") + " down; standing in: " + strings.Join(in, ", ")
+	}
 }
 
 // maxCustomModels caps the custom combo; 9router tries the models in order, so a longer list adds nothing.
@@ -713,19 +789,33 @@ func (a *Agent) SetCustom(ctx context.Context, models []string) error {
 		}
 		seen[m] = true
 	}
-	return a.apply(ctx, Proposal{Combo: a.cfg.Custom, At: time.Now(), Reason: "custom combo edited", To: models}, "user")
+	return a.write(ctx, Proposal{Combo: a.cfg.Custom, At: time.Now(), Reason: "custom combo edited", To: models}, "user")
 }
 
-// ApplyProposal writes the pending proposal for a combo to 9router.
+// ApplyProposal adopts the pending proposal as the combo's lineup and writes it to 9router, health-adjusted.
 func (a *Agent) ApplyProposal(ctx context.Context, combo string) error {
 	var p Proposal
 	if !a.load(ctx, "proposal:"+combo, &p) || len(p.To) == 0 {
 		return fmt.Errorf("no pending proposal for %q", combo)
 	}
-	return a.apply(ctx, p, "user")
+	var r Ranking
+	var h HealthReport
+	a.load(ctx, "ranking", &r)
+	a.load(ctx, "health", &h)
+	effective := p.To
+	for _, spec := range a.cfg.Combos {
+		if spec.Name == combo {
+			effective = a.HealthAdjust(spec, p.To, r, h)
+		}
+	}
+	a.save(ctx, "lineup:"+combo, p.To)
+	a.clear(ctx, "proposal:"+combo)
+	p.To = effective
+	return a.write(ctx, p, "user")
 }
 
-func (a *Agent) apply(ctx context.Context, p Proposal, by string) error {
+// write sets a combo's models in 9router, creating the combo if needed, and records the change.
+func (a *Agent) write(ctx context.Context, p Proposal, by string) error {
 	combo, err := a.admin.EnsureCombo(ctx, p.Combo)
 	if err == nil {
 		p.From = combo.Models
@@ -734,8 +824,6 @@ func (a *Agent) apply(ctx context.Context, p Proposal, by string) error {
 	ch := Change{Proposal: p, Applied: err == nil, By: by}
 	if err != nil {
 		ch.Err = err.Error()
-	} else {
-		a.clear(ctx, "proposal:"+p.Combo)
 	}
 	a.record(ctx, ch)
 	return err
@@ -805,6 +893,10 @@ func (a *Agent) Status(ctx context.Context) map[string]any {
 		if a.load(ctx, "proposal:"+spec.Name, &p) {
 			c["proposal"] = p
 		}
+		var lineup []string
+		if a.load(ctx, "lineup:"+spec.Name, &lineup) {
+			c["lineup"] = lineup
+		}
 		combos = append(combos, c)
 	}
 	running := ""
@@ -873,13 +965,6 @@ func (a *Agent) clear(ctx context.Context, key string) {
 	if err := a.db.WithContext(context.WithoutCancel(ctx)).Where("key = ?", key).Delete(&AgentState{}).Error; err != nil {
 		logrus.WithError(err).WithField("key", key).Error("llmbench agent: clear state")
 	}
-}
-
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 func shortDuration(d time.Duration) string {

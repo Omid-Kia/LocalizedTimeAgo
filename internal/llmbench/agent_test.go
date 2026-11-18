@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -120,11 +121,37 @@ func TestDesiredCombo(t *testing.T) {
 		return h
 	}
 	require.Equal(t, []string{"snapp/anthropic/claude-opus-5.5", "a", "b", "c"}, a.Desired(overall, r, health()))
-	require.Equal(t, []string{"snapp/anthropic/claude-opus-5.5", "a", "c", "d"}, a.Desired(overall, r, health("b")), "dead model swapped for next best")
+	require.Equal(t, []string{"snapp/anthropic/claude-opus-5.5", "a", "d", "c"}, a.Desired(overall, r, health("b")), "dead model swapped in place for the next best")
 	require.Equal(t, []string{"a", "b", "c"}, a.Desired(overall, r, health("snapp/anthropic/claude-opus-5.5")), "pinned model skipped while down")
 	unpinned := overall
 	unpinned.Pinned = false
 	require.Equal(t, []string{"a", "b", "c"}, a.Desired(unpinned, r, health()), "spec without pin")
+}
+
+func TestHealthSwapAndReturn(t *testing.T) {
+	a := &Agent{cfg: AgentConfig{Provider: "9router", Pinned: "opus"}}
+	spec := ComboSpec{Name: "c", RankBy: RankOverall, Pinned: true, Size: 3}
+	r := Ranking{Scores: []ModelScore{{Model: "9router:a", Overall: 90}, {Model: "9router:b", Overall: 85},
+		{Model: "9router:c", Overall: 80}, {Model: "9router:d", Overall: 70}, {Model: "9router:e", Overall: 60}}}
+	lineup := []string{"opus", "a", "b", "c"}
+	h := func(down ...string) HealthReport {
+		rep := HealthReport{}
+		for _, m := range []string{"opus", "a", "b", "c", "d", "e"} {
+			rep.Results = append(rep.Results, HealthResult{Model: m, OK: !slices.Contains(down, m)})
+		}
+		return rep
+	}
+	require.Equal(t, lineup, a.HealthAdjust(spec, lineup, r, h()), "all healthy: lineup as approved")
+	require.Equal(t, []string{"opus", "d", "b", "c"}, a.HealthAdjust(spec, lineup, r, h("a")), "a down: next best stands in at its place")
+	require.Equal(t, []string{"opus", "d", "e", "c"}, a.HealthAdjust(spec, lineup, r, h("a", "b")), "two down: two stand-ins in rank order")
+	require.Equal(t, []string{"opus", "a", "b"}, a.HealthAdjust(spec, lineup, r, h("c", "d", "e")), "no stand-in left: member dropped")
+	require.Equal(t, []string{"a", "b", "c"}, a.HealthAdjust(spec, lineup, r, h("opus")), "pinned model left out without a stand-in")
+	require.Equal(t, lineup, a.HealthAdjust(spec, lineup, r, h()), "recovered members return")
+	require.Equal(t, []string{"opus", "x", "a"}, a.HealthAdjust(spec, []string{"opus", "x", "a"}, r, h()), "unchecked models are kept")
+
+	require.Equal(t, "health: a down; standing in: d", describeSwap(lineup, []string{"opus", "d", "b", "c"}))
+	require.Equal(t, "health: all lineup members back", describeSwap(lineup, lineup))
+	require.Equal(t, "health: c down", describeSwap(lineup, []string{"opus", "a", "b"}))
 }
 
 func TestRank(t *testing.T) {

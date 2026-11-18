@@ -20,6 +20,9 @@ type RouterAdmin struct {
 	http     *http.Client
 }
 
+// errComboNotFound reports that 9router has no combo with the requested name.
+var errComboNotFound = errors.New("combo not found in 9router")
+
 // Combo is a 9router combo: a named, ordered list of models tried in turn.
 type Combo struct {
 	ID     string   `json:"id"`
@@ -114,7 +117,7 @@ func (a *RouterAdmin) Combo(ctx context.Context, name string) (*Combo, error) {
 			return &list[i], nil
 		}
 	}
-	return nil, fmt.Errorf("combo %q not found in 9router", name)
+	return nil, fmt.Errorf("%q: %w", name, errComboNotFound)
 }
 
 // EnsureCombo returns the named combo, creating it empty when 9router does not have it yet.

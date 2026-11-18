@@ -794,6 +794,7 @@ function renderAgent(a) {
     speed: { label: "speed", col: (x) => x.parts.s == null ? "–" : Math.round(x.parts.s) } };
   $("#agCombos").innerHTML = a.combos.map((c, ci) => {
     const sp = c.spec, rk = RANK[sp.rankBy] || RANK.overall, now = c.current || [], want = c.proposal?.to || c.desired || [];
+    const lineup = c.lineup || [], waiting = lineup.filter((m) => !now.includes(m)), standIn = (m) => lineup.length && !lineup.includes(m);
     const li = (m, cls) => { const h = hmap[m], x = byModel[m], dot = h ? (h.ok ? "--good" : "--crit") : "--ink-3";
       return `<li class="${cls || ""}"><span class="dot" style="background:var(${dot})" title="${h ? (h.ok ? "healthy" : esc(h.err)) : "not checked"}"></span>${esc(m)}<span class="sc">${x ? rk.col(x) : m === a.config.pinned ? "pinned" : ""}</span></li>`; };
     const how = (sp.rankBy === "speed" ? `fastest models with quality ≥ ${sp.minQuality} (% of Opus)` : sp.rankBy === "quality" ? "highest quality" : "best overall score") +
@@ -805,7 +806,8 @@ function renderAgent(a) {
         <div class="sub">${(sp.pinned && a.config.pinned ? `${esc(a.config.pinned.split("/").pop())} first, then ` : "")}top ${sp.size} by ${how}. Numbers show each model's ${rk.label}. ${sub}</div></div>
         ${c.proposal ? `<button class="btn small" data-apply="${ci}">Apply proposal</button>` : ""}</div>
       <div class="cols2">
-        <div><div class="sub" style="margin:0">Now in 9router · tried in this order</div><ol class="combo">${now.length ? now.map((m) => li(m, want.length && !want.includes(m) ? "rem" : "")).join("") : `<li>${c.missing ? "— (combo does not exist yet)" : esc(a.comboError || "—")}</li>`}</ol></div>
+        <div><div class="sub" style="margin:0">Now in 9router · tried in this order</div><ol class="combo">${now.length ? now.map((m) => li(m, want.length && !want.includes(m) ? "rem" : "").replace(`${esc(m)}<span class="sc">`, `${esc(m)}${standIn(m) ? ` <span class="pill">stand-in</span>` : ""}<span class="sc">`)).join("") : `<li>${c.missing ? "— (combo does not exist yet)" : esc(a.comboError || "—")}</li>`}</ol>
+          ${waiting.length ? `<div class="note" style="margin-top:6px">Down, back automatically when healthy: ${waiting.map(esc).join(", ")}</div>` : ""}</div>
         <div><div class="sub" style="margin:0">${c.proposal ? "Proposed" : "Agent would use"}</div><ol class="combo">${want.length ? want.map((m) => li(m, !now.includes(m) ? "add" : "")).join("") : "<li>— (needs a benchmark)</li>"}</ol></div>
       </div></div>`;
   }).join("");
