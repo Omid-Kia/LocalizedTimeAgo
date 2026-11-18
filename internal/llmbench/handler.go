@@ -125,6 +125,7 @@ func (h *Handler) Register(e *echo.Echo) {
 	g.POST("/agent/run/:job", h.agentRun)
 	g.POST("/agent/apply", h.agentApply)
 	g.POST("/agent/mode", h.agentMode)
+	g.POST("/agent/custom", h.agentCustom)
 }
 
 func (h *Handler) agentStatus(c echo.Context) error {
@@ -186,6 +187,22 @@ func (h *Handler) agentApply(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 	}
 	return c.JSON(http.StatusOK, map[string]string{"applied": "ok"})
+}
+
+func (h *Handler) agentCustom(c echo.Context) error {
+	if h.agent == nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "agent is not enabled"})
+	}
+	var body struct {
+		Models []string `json:"models"`
+	}
+	if err := c.Bind(&body); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid body"})
+	}
+	if err := h.agent.SetCustom(c.Request().Context(), body.Models); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+	}
+	return c.JSON(http.StatusOK, map[string]any{"applied": body.Models})
 }
 
 func (h *Handler) agentMode(c echo.Context) error {

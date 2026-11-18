@@ -53,6 +53,8 @@ type ComboSpec struct {
 	// MinQuality is the lowest quality part (0–100) a model needs to enter a speed-ranked combo.
 	MinQuality float64 `json:"minQuality,omitempty"`
 	Size       int     `json:"size,omitempty"`
+	// Match keeps only models whose ID contains it, e.g. "anthropic/" for an Anthropic-only combo.
+	Match string `json:"match,omitempty"`
 }
 
 // AgentConfig controls the scheduled health checks, benchmarks and combo updates.
@@ -71,6 +73,8 @@ type AgentConfig struct {
 	BenchMinute  int           `json:"-"`
 	Tasks        []string      `json:"tasks"`
 	Password     string        `json:"-"`
+	// Custom names a combo only the user edits, from the page; the agent never changes it. Empty disables it.
+	Custom string `json:"custom"`
 }
 
 // AgentConfigFromEnv reads LLMBENCH_AGENT_* settings.
@@ -86,6 +90,7 @@ func AgentConfigFromEnv() (AgentConfig, error) {
 		Mode:     getenv("LLMBENCH_AGENT_MODE", ModePropose),
 		Tasks:    splitList(getenv("LLMBENCH_AGENT_TASKS", defaultTasks), 64),
 		Password: os.Getenv("LLMBENCH_NINEROUTER_PASSWORD"),
+		Custom:   getenv("LLMBENCH_AGENT_CUSTOM_COMBO", "my-combo"),
 	}
 	size, err := strconv.Atoi(getenv("LLMBENCH_AGENT_SIZE", "5"))
 	if err != nil || size < 1 {
@@ -574,6 +579,9 @@ func (a *Agent) benchmark(ctx context.Context) error {
 func Rank(scores []ModelScore, spec ComboSpec) []ModelScore {
 	out := make([]ModelScore, 0, len(scores))
 	for _, s := range scores {
+		if spec.Match != "" && !strings.Contains(s.Model, spec.Match) {
+			continue
+		}
 		if spec.RankBy == RankSpeed && (s.Parts.Speed == nil || s.Parts.Quality < spec.MinQuality) {
 			continue
 		}
@@ -612,7 +620,7 @@ func (a *Agent) Desired(spec ComboSpec, r Ranking, h HealthReport) []string {
 		}
 	}
 	var out []string
-	pinned := spec.Pinned && a.cfg.Pinned != "" && healthy[a.cfg.Pinned]
+	pinned := spec.Pinned && a.cfg.Pinned != "" && healthy[a.cfg.Pinned] && strings.Contains(a.cfg.Pinned, spec.Match)
 	if pinned {
 		out = append(out, a.cfg.Pinned)
 	}
@@ -670,6 +678,42 @@ func (a *Agent) reconcileCombo(ctx context.Context, spec ComboSpec, r Ranking, h
 	a.save(ctx, "proposal:"+spec.Name, p)
 	a.record(ctx, Change{Proposal: p, By: "agent"})
 	return nil
+}
+
+// maxCustomModels caps the custom combo; 9router tries the models in order, so a longer list adds nothing.
+const maxCustomModels = 20
+
+// SetCustom replaces the models of the user's custom combo after checking that the provider offers each one.
+func (a *Agent) SetCustom(ctx context.Context, models []string) error {
+	if a.cfg.Custom == "" {
+		return errors.New("custom combo is disabled (LLMBENCH_AGENT_CUSTOM_COMBO)")
+	}
+	if len(models) == 0 || len(models) > maxCustomModels {
+		return fmt.Errorf("pick between 1 and %d models", maxCustomModels)
+	}
+	c, ok := a.providers.Client(a.cfg.Provider)
+	if !ok {
+		return fmt.Errorf("agent provider %q is not configured", a.cfg.Provider)
+	}
+	infos, err := c.ListModelInfo(ctx)
+	if err != nil {
+		return fmt.Errorf("list models: %w", err)
+	}
+	known := map[string]bool{}
+	for _, m := range infos {
+		known[m.ID] = true
+	}
+	seen := map[string]bool{}
+	for _, m := range models {
+		if !known[m] {
+			return fmt.Errorf("%s does not offer model %q", a.cfg.Provider, m)
+		}
+		if seen[m] {
+			return fmt.Errorf("model %q is listed twice", m)
+		}
+		seen[m] = true
+	}
+	return a.apply(ctx, Proposal{Combo: a.cfg.Custom, At: time.Now(), Reason: "custom combo edited", To: models}, "user")
 }
 
 // ApplyProposal writes the pending proposal for a combo to 9router.
@@ -783,6 +827,7 @@ func (a *Agent) Status(ctx context.Context) map[string]any {
 		"progress":      progress,
 		"lastError":     lastErr,
 		"resumable":     resumable,
+		"custom":        map[string]any{"name": a.cfg.Custom, "current": current[a.cfg.Custom], "exists": current != nil && current[a.cfg.Custom] != nil},
 		"comboError":    comboErr,
 		"health":        h,
 		"ranking":       r,

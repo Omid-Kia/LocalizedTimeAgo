@@ -152,6 +152,11 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
 .hist .chg { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
 @media (max-width: 860px) { .cols2 { grid-template-columns: 1fr; } }
 #agCombos { display: flex; flex-direction: column; gap: 18px; }
+.combo li .acts { display: flex; gap: 4px; margin-left: 8px; }
+.combo li .acts button { border: 1px solid var(--border); background: var(--surface-2); color: var(--ink-2); border-radius: 6px; width: 24px; height: 22px; cursor: pointer; padding: 0; font-size: 12px; }
+.combo li .acts button:hover { color: var(--ink); }
+.combo li .acts button:disabled { opacity: .35; cursor: default; }
+.cu-add { display: flex; gap: 8px; margin-top: 10px; }
 .hidden { display: none !important; }
 @media (max-width: 860px) {
   .layout { grid-template-columns: 1fr; }
@@ -313,6 +318,16 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
       <div class="tile"><div class="k">Mode</div><div class="v" id="aMode">–</div><div class="s" id="aModeS">&nbsp;</div></div>
     </div>
     <div id="agCombos"></div>
+    <div class="card hidden" id="cuCard">
+      <div class="chead"><div><h2 id="cuTitle">Custom combo</h2><div class="sub" id="cuSub">Your own pick of models, in the order 9router should try them. The agent never changes this combo.</div></div>
+        <div style="display:flex;gap:8px"><button class="btn small ghost" id="cuReset">Reset</button><button class="btn small" id="cuApply" disabled>Apply to 9router</button></div></div>
+      <div class="cols2">
+        <div><div class="sub" style="margin:0">Now in 9router · tried in this order</div><ol class="combo" id="cuNow"></ol></div>
+        <div><div class="sub" style="margin:0" id="cuDraftLbl">Your pick</div><ol class="combo" id="cuDraft"></ol>
+          <div class="cu-add"><input type="text" id="cuAdd" list="cuModels" placeholder="Search a model to add, e.g. claude, glm, kimi"><datalist id="cuModels"></datalist><button class="btn small ghost" id="cuAddBtn">Add</button></div>
+        </div>
+      </div>
+    </div>
     <div class="card">
       <div class="chead"><div><h2>Ranking</h2><div class="sub" id="agRankSub">From the last scheduled benchmark. Opus is the judge, so it is not ranked; combos with pinning put it first while healthy.</div></div>
         <button class="btn small ghost hidden" id="agOpenRun">Open run</button></div>
@@ -781,7 +796,8 @@ function renderAgent(a) {
     const sp = c.spec, rk = RANK[sp.rankBy] || RANK.overall, now = c.current || [], want = c.proposal?.to || c.desired || [];
     const li = (m, cls) => { const h = hmap[m], x = byModel[m], dot = h ? (h.ok ? "--good" : "--crit") : "--ink-3";
       return `<li class="${cls || ""}"><span class="dot" style="background:var(${dot})" title="${h ? (h.ok ? "healthy" : esc(h.err)) : "not checked"}"></span>${esc(m)}<span class="sc">${x ? rk.col(x) : m === a.config.pinned ? "pinned" : ""}</span></li>`; };
-    const how = sp.rankBy === "speed" ? `fastest models with quality ≥ ${sp.minQuality} (% of Opus)` : sp.rankBy === "quality" ? "highest quality" : "best overall score";
+    const how = (sp.rankBy === "speed" ? `fastest models with quality ≥ ${sp.minQuality} (% of Opus)` : sp.rankBy === "quality" ? "highest quality" : "best overall score") +
+      (sp.match ? `, only models matching “${esc(sp.match)}”` : "");
     const sub = c.proposal ? `Proposal from ${fmtTime(c.proposal.at)} (${esc(c.proposal.reason)}) waiting for approval.`
       : c.missing ? "Not in 9router yet; it is created when a proposal is applied."
       : want.length && JSON.stringify(want) === JSON.stringify(now) ? "9router already matches the agent's choice." : "";
@@ -798,6 +814,7 @@ function renderAgent(a) {
     agentAction(() => apiPost("/agent/apply?combo=" + encodeURIComponent(name)), `Write the proposed models into the 9router combo "${name}" now?`);
   });
 
+  renderCustom(a, hmap, byModel);
   $("#agRankEmpty").style.display = ranked.length ? "none" : "block";
   $("#agRankSub").textContent = (a.ranking?.partial ? `Partial: built from the ${a.ranking.answers} answers graded before the benchmark stopped; models need 3+ graded tasks to be ranked. ` : "From the last benchmark. ") +
     "Opus is the judge, so it is not ranked; combos with pinning put it first while healthy.";
@@ -812,8 +829,8 @@ function renderAgent(a) {
         <td>${s.tasks ?? "–"}${a.ranking.totalTasks ? "/" + a.ranking.totalTasks : ""}</td>
         <td><span class="badge"><span class="dot" style="background:var(${h ? (h.ok ? "--good" : "--crit") : "--ink-3"})"></span>${h ? (h.ok ? "✓" : "✕") : "?"}</span></td></tr>`; }).join("") + "</tbody>";
 
-  const hs = [...health].sort((x, y) => (x.ok - y.ok) || x.model.localeCompare(y.model));
-  $("#agHealthSub").textContent = a.health?.at && !a.health.at.startsWith("0001") ? `Checked ${fmtTime(a.health.at)}, failing first.` : "No health check yet.";
+  const hs = [...health].sort((x, y) => (y.ok - x.ok) || x.model.localeCompare(y.model));
+  $("#agHealthSub").textContent = a.health?.at && !a.health.at.startsWith("0001") ? `Checked ${fmtTime(a.health.at)} · ${health.filter((h) => h.ok).length} healthy first, then ${health.filter((h) => !h.ok).length} down.` : "No health check yet.";
   $("#agHealthTbl").innerHTML = !hs.length ? "" : `<thead><tr><th>Model</th><th>Status</th><th>Time</th></tr></thead><tbody>` +
     hs.map((h) => `<tr><td title="${esc(h.model)}">${esc(h.model)}</td><td style="text-align:left"><span class="badge"><span class="dot" style="background:var(${h.ok ? "--good" : "--crit"})"></span>${h.ok ? "✓ OK" : "✕ Down"}</span>${h.ok ? "" : `<div class="err">${esc(h.err)}</div>`}</td><td>${h.secs ? h.secs.toFixed(1) + "s" : "–"}</td></tr>`).join("") + "</tbody>";
 
@@ -822,6 +839,49 @@ function renderAgent(a) {
   $("#agHist").innerHTML = hist.map((c) => `<li><div><b>${c.applied ? "✓ Applied" : c.err ? "✕ Failed" : "◐ Proposed"}</b>${c.combo ? " · " + esc(c.combo) : ""} · ${esc(c.reason)} · by ${esc(c.by)} <span class="when">${fmtTime(c.at)}</span></div>
     <div class="chg">− ${esc((c.from || []).join(", ") || "—")}<br>+ ${esc((c.to || []).join(", "))}</div>${c.err ? `<div class="err">${esc(c.err)}</div>` : ""}</li>`).join("");
 }
+// Custom combo editor. The draft survives the periodic refresh until it is applied or reset.
+S.cu = { draft: null, base: null };
+function renderCustom(a, hmap, byModel) {
+  const cu = a.custom || {};
+  $("#cuCard").classList.toggle("hidden", !cu.name);
+  if (!cu.name) return;
+  const now = cu.current || [], nowKey = JSON.stringify(now);
+  const dirty = S.cu.draft != null && JSON.stringify(S.cu.draft) !== S.cu.base;
+  if (S.cu.draft == null || (!dirty && S.cu.base !== nowKey)) { S.cu.draft = [...now]; S.cu.base = nowKey; }
+  const combos = new Set([...a.combos.map((c) => c.spec.name), cu.name]);
+  const options = [...new Set([...(a.health?.results || []).map((h) => h.model),
+    ...S.models.filter((m) => m.startsWith(a.config.provider + ":")).map((m) => m.slice(a.config.provider.length + 1))])]
+    .filter((m) => !combos.has(m)).sort();
+  S.cu.options = new Set(options);
+  $("#cuModels").innerHTML = options.map((m) => `<option value="${esc(m)}">`).join("");
+  $("#cuTitle").textContent = `Custom combo · ${cu.name}`;
+  const dot = (m) => { const h = hmap[m]; return `<span class="dot" style="background:var(${h ? (h.ok ? "--good" : "--crit") : "--ink-3"})" title="${h ? (h.ok ? "healthy" : esc(h.err)) : "not checked"}"></span>`; };
+  const sc = (m) => byModel[m] ? byModel[m].overall : "";
+  $("#cuNow").innerHTML = now.length ? now.map((m) => `<li>${dot(m)}${esc(m)}<span class="sc">${sc(m)}</span></li>`).join("") : `<li>${cu.exists ? "— (empty)" : "— (not created yet; Apply creates it)"}</li>`;
+  const d = S.cu.draft;
+  $("#cuDraft").innerHTML = d.length ? d.map((m, i) => `<li class="${now.includes(m) ? "" : "add"}">${dot(m)}${esc(m)}<span class="sc">${sc(m)}</span>
+    <span class="acts"><button data-act="up" data-i="${i}" ${i === 0 ? "disabled" : ""} title="Move up">↑</button><button data-act="down" data-i="${i}" ${i === d.length - 1 ? "disabled" : ""} title="Move down">↓</button><button data-act="rm" data-i="${i}" title="Remove">✕</button></span></li>`).join("")
+    : "<li>— add models below</li>";
+  const isDirty = JSON.stringify(d) !== S.cu.base;
+  $("#cuDraftLbl").textContent = isDirty ? "Your pick · not applied yet" : "Your pick";
+  $("#cuApply").disabled = !isDirty || !d.length;
+  $("#cuSub").textContent = "Your own pick of models, in the order 9router should try them. The agent never changes this combo." + (a.passwordSet ? "" : " Needs the 9router dashboard password to apply.");
+  $("#cuDraft").querySelectorAll("button[data-act]").forEach((b) => b.onclick = () => {
+    const i = +b.dataset.i, x = S.cu.draft;
+    if (b.dataset.act === "rm") x.splice(i, 1);
+    else { const j = b.dataset.act === "up" ? i - 1 : i + 1; [x[i], x[j]] = [x[j], x[i]]; }
+    renderCustom(S.agent, hmap, byModel);
+  });
+}
+function addCustomModel() {
+  const v = $("#cuAdd").value.trim();
+  if (!v) return;
+  if (!S.cu.options?.has(v)) { alert(`"${v}" is not a model offered by ${S.agent.config.provider}. Pick one from the suggestions.`); return; }
+  if (!S.cu.draft.includes(v)) S.cu.draft.push(v);
+  $("#cuAdd").value = "";
+  renderAgent(S.agent);
+}
+
 async function agentAction(fn, confirmMsg) {
   if (confirmMsg && !confirm(confirmMsg)) return;
   try { await fn(); } catch (e) { alert(e.message); }
@@ -841,6 +901,11 @@ $("#scancel").onclick = () => { $("#scancel").disabled = true; apiPost("/run/can
 $("#agOpenRun").onclick = () => { setView("quality"); openQualityRun(S.agent.ranking.runId); };
 document.querySelectorAll("#agMode button").forEach((b) => b.onclick = () => agentAction(() => apiPost("/agent/mode", { mode: b.dataset.m }),
   b.dataset.m === "auto" ? "Let the agent change the 9router combos automatically after health checks and benchmarks?" : null));
+$("#cuAddBtn").onclick = addCustomModel;
+$("#cuAdd").onkeydown = (e) => { if (e.key === "Enter") addCustomModel(); };
+$("#cuReset").onclick = () => { S.cu.draft = null; renderAgent(S.agent); };
+$("#cuApply").onclick = () => agentAction(async () => { await apiPost("/agent/custom", { models: S.cu.draft }); S.cu.draft = null; },
+  `Write these ${S.cu.draft.length} models into the 9router combo "${S.agent.custom.name}" now?\n\n${S.cu.draft.map((m, i) => `${i + 1}. ${m}`).join("\n")}`);
 $("#run").onclick = startSpeed; $("#qrun").onclick = startQuality; $("#baseline").onchange = updateSel; $("#qrepeats").oninput = updateSel;
 document.querySelectorAll("#xmode button").forEach((b) => b.onclick = () => { document.querySelectorAll("#xmode button").forEach((x) => x.classList.toggle("on", x === b)); S.qa.xmode = b.dataset.x; renderScatter(aggregate().rows); });
 $("#hist").onchange = (e) => e.target.value && openSpeedRun(e.target.value);

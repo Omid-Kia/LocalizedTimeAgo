@@ -148,6 +148,16 @@ func TestRank(t *testing.T) {
 	require.Equal(t, []string{"smart-slow", "balanced", "fast-ok", "fast-dumb"}, names(Rank(scores, ComboSpec{RankBy: RankQuality})))
 	require.Equal(t, []string{"fast-ok", "balanced", "smart-slow"}, names(Rank(scores, ComboSpec{RankBy: RankSpeed, MinQuality: 85})),
 		"speed combo drops models below the quality floor")
+	require.Equal(t, []string{"fast-ok", "fast-dumb"}, names(Rank(scores, ComboSpec{RankBy: RankOverall, Match: "fast-"})),
+		"match keeps only matching models")
+
+	a := &Agent{cfg: AgentConfig{Provider: "9router", Pinned: "snapp/anthropic/claude-opus-5.5"}}
+	r := Ranking{Scores: []ModelScore{{Model: "9router:snapp/zai/glm", Overall: 99}, {Model: "9router:snapp/anthropic/claude-sonnet", Overall: 90}}}
+	h := HealthReport{Results: []HealthResult{{Model: "snapp/zai/glm", OK: true}, {Model: "snapp/anthropic/claude-sonnet", OK: true}, {Model: "snapp/anthropic/claude-opus-5.5", OK: true}}}
+	require.Equal(t, []string{"snapp/anthropic/claude-opus-5.5", "snapp/anthropic/claude-sonnet"},
+		a.Desired(ComboSpec{RankBy: RankOverall, Pinned: true, Match: "anthropic/", Size: 5}, r, h), "anthropic-only combo")
+	require.Equal(t, []string{"snapp/zai/glm"},
+		a.Desired(ComboSpec{RankBy: RankOverall, Pinned: true, Match: "zai/", Size: 5}, r, h), "pinned model skipped when it does not match")
 }
 
 func TestAgentConfigCombos(t *testing.T) {
