@@ -1,0 +1,78 @@
+{{- if .Values.nineRouter.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "url-shortener.name" . }}-9router
+  labels:
+    {{- include "url-shortener.labels" . | nindent 4 }}
+    app.kubernetes.io/component: 9router
+spec:
+  selector:
+    {{- include "url-shortener.componentSelector" (dict "ctx" . "component" "9router") | nindent 4 }}
+  ports:
+    - port: 20128
+      targetPort: 20128
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "url-shortener.name" . }}-9router
+  labels:
+    {{- include "url-shortener.labels" . | nindent 4 }}
+    app.kubernetes.io/component: 9router
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: {{ .Values.nineRouter.storage.className }}
+  resources:
+    requests:
+      storage: {{ .Values.nineRouter.storage.size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "url-shortener.name" . }}-9router
+  labels:
+    {{- include "url-shortener.labels" . | nindent 4 }}
+    app.kubernetes.io/component: 9router
+spec:
+  replicas: 1
+  # 9router keeps its state in SQLite on a ReadWriteOnce volume, so only one pod may run at a time.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "url-shortener.componentSelector" (dict "ctx" . "component" "9router") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "url-shortener.labels" . | nindent 8 }}
+        app.kubernetes.io/component: 9router
+    spec:
+      containers:
+        - name: 9router
+          image: "{{ .Values.registry.host }}/{{ .Values.registry.namespace }}/{{ .Values.nineRouter.name }}:{{ .Values.nineRouter.imageTag }}"
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 20128
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            {{- toYaml .Values.nineRouter.resources | nindent 12 }}
+          readinessProbe:
+            tcpSocket:
+              port: 20128
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 20128
+            initialDelaySeconds: 60
+            periodSeconds: 20
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "url-shortener.name" . }}-9router
+{{- end }}

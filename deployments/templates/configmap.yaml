@@ -15,3 +15,9 @@ data:
   APP_TELEMETRY_ENDPOINT: {{ required "app.telemetry.endpoint is required when telemetry is enabled" .Values.app.telemetry.endpoint | quote }}
   {{- end }}
   APP_LOG_LEVEL: {{ .Values.app.logLevel | quote }}
+  {{- if .Values.llmbench.enabled }}
+  LLMBENCH_ENABLED: "true"
+  LLMBENCH_PROVIDERS: {{ include "url-shortener.llmbenchProviders" . | quote }}
+  LLMBENCH_JUDGE: {{ .Values.llmbench.judge | quote }}
+  LLMBENCH_WORKDIR: /scratch
+  {{- end }}

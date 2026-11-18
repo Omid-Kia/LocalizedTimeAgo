@@ -12,7 +12,11 @@ LABEL org.opencontainers.image.created="${BUILD_DATE}" \
 
 ENV TZ="Asia/Tehran"
 
+# WITH_GO installs a Go toolchain so the /bench page can compile and test model-written code.
+ARG WITH_GO=true
+
 RUN apk add --no-cache ca-certificates tzdata \
+    && if [ "${WITH_GO}" = "true" ]; then apk add --no-cache go gcc musl-dev; fi \
     && adduser -D -H -u 10001 app
 
 COPY omid-onboarding-go /usr/local/bin/onboarding

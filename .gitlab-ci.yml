@@ -11,4 +11,5 @@ include:
   - local: .gitlab/ci/templates/compile.yml
   - local: .gitlab/ci/templates/docker_build.yml
   - local: .gitlab/ci/templates/release.yml
+  - local: .gitlab/ci/templates/ninerouter.yml
   - local: .gitlab/ci/templates/deploy.yml

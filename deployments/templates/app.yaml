@@ -26,6 +26,17 @@ spec:
       secretName: {{ .Values.tlsSecret }}
       enableFallbackCertificate: true
   routes:
+    {{- if .Values.llmbench.enabled }}
+    # Benchmark runs stream server-sent events for minutes; the app sends a heartbeat every 10s.
+    - conditions:
+        - prefix: /bench/api/
+      services:
+        - name: {{ include "url-shortener.name" . }}
+          port: 8080
+      timeoutPolicy:
+        idleConnection: 60s
+        response: infinity
+    {{- end }}
     - services:
         - name: {{ include "url-shortener.name" . }}
           port: 8080
@@ -90,8 +101,33 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.existingSecret }}
                   key: {{ .Values.secretKeys.redisPassword }}
+            {{- if .Values.llmbench.enabled }}
+            - name: LLMBENCH_ACCESS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: {{ .Values.llmbench.secretKeys.accessToken }}
+            - name: LLMBENCH_KEY_SNAPP
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: {{ .Values.llmbench.secretKeys.snappKey }}
+            {{- if .Values.nineRouter.enabled }}
+            - name: LLMBENCH_KEY_9ROUTER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: {{ .Values.llmbench.secretKeys.nineRouterKey }}
+                  optional: true
+            {{- end }}
+            {{- end }}
           resources:
-            {{- toYaml .Values.app.resources | nindent 12 }}
+            {{- toYaml (ternary .Values.llmbench.resources .Values.app.resources .Values.llmbench.enabled) | nindent 12 }}
+          {{- if .Values.llmbench.enabled }}
+          volumeMounts:
+            - name: llmbench-scratch
+              mountPath: /scratch
+          {{- end }}
           readinessProbe:
             httpGet:
               path: /health
@@ -104,3 +140,9 @@ spec:
               port: 8080
             initialDelaySeconds: 15
             periodSeconds: 10
+      {{- if .Values.llmbench.enabled }}
+      volumes:
+        - name: llmbench-scratch
+          emptyDir:
+            sizeLimit: {{ .Values.llmbench.scratchSize }}
+      {{- end }}

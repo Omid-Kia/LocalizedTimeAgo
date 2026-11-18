@@ -64,3 +64,40 @@ redis:
     limits:
       cpu: 200m
       memory: 256Mi
+
+# LLM benchmark page served by the app at /bench. Off by default.
+llmbench:
+  enabled: false
+  # Comma-separated name=baseURL pairs. A "9router" provider is appended automatically when nineRouter.enabled.
+  providers: "snapp=https://ai.snapp.tech/v1"
+  judge: "snapp:anthropic/claude-opus-5.5"
+  secretKeys:
+    accessToken: llmbench-access-token
+    snappKey: llmbench-key-snapp
+    nineRouterKey: llmbench-key-9router
+  # Compiling and testing model-written Go code needs far more than the app's normal limits.
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+  scratchSize: 2Gi
+
+# 9router gateway, reachable only inside the cluster. Configure it through its dashboard via
+# `oc port-forward svc/url-shortener-9router 20128`. Off by default.
+nineRouter:
+  enabled: false
+  name: omid-onboarding-9router
+  imageTag: "0.5.99"
+  storage:
+    className: ceph-rbd
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 192Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

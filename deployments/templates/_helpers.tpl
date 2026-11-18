@@ -19,3 +19,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{ include "url-shortener.selectorLabels" .ctx }}
 app.kubernetes.io/component: {{ .component }}
 {{- end -}}
+
+{{- define "url-shortener.llmbenchProviders" -}}
+{{- $p := .Values.llmbench.providers -}}
+{{- if .Values.nineRouter.enabled -}}
+{{- $p = printf "%s,9router=http://%s-9router:20128/v1" $p (include "url-shortener.name" .) -}}
+{{- end -}}
+{{- $p -}}
+{{- end -}}
+
