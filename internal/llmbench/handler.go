@@ -346,14 +346,19 @@ func (h *Handler) speedRun(c echo.Context) error {
 	}
 	ctx, done := h.runContext(c, RunSpeed)
 	defer done()
-	settings := map[string]any{"at": time.Now().Format(time.DateTime), "runs": runs, "max_tokens": maxTokens, "prompt": prompt}
-	id, err := h.store.StartRun(ctx, RunSpeed, map[string]any{"count": 0, "runs": runs}, settings)
-	if err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
-	}
 	sse := newSSE(c)
 	defer sse.close()
-	sse.emit("start", map[string]any{"total": len(models), "id": id})
+	models, skipped, ok := h.preflight(ctx, sse, models, "")
+	if !ok {
+		return nil
+	}
+	settings := map[string]any{"at": time.Now().Format(time.DateTime), "runs": runs, "max_tokens": maxTokens, "prompt": prompt, "skipped": skipped}
+	id, err := h.store.StartRun(ctx, RunSpeed, map[string]any{"count": 0, "runs": runs}, settings)
+	if err != nil {
+		sse.emit("done", map[string]any{"error": err.Error()})
+		return nil
+	}
+	sse.emit("start", map[string]any{"total": len(models), "id": id, "skipped": skipped})
 	var count atomic.Int32
 	pool(ctx, len(models), workers, func(i int) {
 		r := BenchSpeed(ctx, h.providers, models[i], runs, prompt, maxTokens)
@@ -388,19 +393,24 @@ func (h *Handler) qualityRun(c echo.Context) error {
 	repeats := intParam(c, "repeats", 1, 1, maxRepeats)
 	ctx, done := h.runContext(c, RunQuality)
 	defer done()
+	sse := newSSE(c)
+	defer sse.close()
+	models, skipped, ok := h.preflight(ctx, sse, models, h.cfg.Judge)
+	if !ok {
+		return nil
+	}
 	tasks := h.engine.SelectTasks(taskIDs)
 	settings := map[string]any{"at": time.Now().Format(time.DateTime), "judge": h.cfg.Judge, "race": h.runner.Race(),
-		"repeats": repeats, "tasks": tasks}
+		"repeats": repeats, "tasks": tasks, "skipped": skipped}
 	summary := func(n int32) map[string]any {
 		return map[string]any{"models": len(models), "tasks": len(tasks), "repeats": repeats, "answers": n}
 	}
 	id, err := h.store.StartRun(ctx, RunQuality, summary(0), settings)
 	if err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		sse.emit("done", map[string]any{"error": err.Error()})
+		return nil
 	}
-	sse := newSSE(c)
-	defer sse.close()
-	sse.emit("start", map[string]any{"id": id})
+	sse.emit("start", map[string]any{"id": id, "skipped": skipped})
 	var count atomic.Int32
 	h.engine.Run(ctx, models, taskIDs, workers, repeats, nil, func(ev string, data any) {
 		if ev == "result" {
@@ -417,6 +427,43 @@ func (h *Handler) qualityRun(c echo.Context) error {
 	}
 	sse.emit("done", map[string]any{"id": id, "cancelled": status == StatusCancelled})
 	return nil
+}
+
+// preflight pings the run's models (and the judge, when given) and drops the ones that do not answer, so
+// unavailable models are never benchmarked. It reports progress over SSE and ends the stream itself when
+// nothing can run, returning ok=false.
+func (h *Handler) preflight(ctx context.Context, sse *sse, models []string, judge string) ([]string, []HealthResult, bool) {
+	check := models
+	if judge != "" && !contains(check, judge) {
+		check = append(append([]string{}, models...), judge)
+	}
+	sse.emit("check", map[string]any{"total": len(check)})
+	n := 0
+	ok, down := CheckModels(ctx, h.providers, check, func(r HealthResult) {
+		n++
+		sse.emit("checked", map[string]any{"done": n, "total": len(check), "model": r.Model, "ok": r.OK})
+	})
+	if ctx.Err() != nil {
+		sse.emit("done", map[string]any{"cancelled": true})
+		return nil, nil, false
+	}
+	for _, d := range down {
+		if d.Model == judge {
+			sse.emit("done", map[string]any{"error": "the judge " + judge + " is unavailable, so answers cannot be graded: " + d.Err, "skipped": down})
+			return nil, nil, false
+		}
+	}
+	var run []string
+	for _, m := range ok {
+		if contains(models, m) {
+			run = append(run, m)
+		}
+	}
+	if len(run) == 0 {
+		sse.emit("done", map[string]any{"error": "none of the selected models are available right now", "skipped": down})
+		return nil, nil, false
+	}
+	return run, down, true
 }
 
 func finalStatus(ctx context.Context) string {

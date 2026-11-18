@@ -286,3 +286,28 @@ func TestTaskHarness(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckModels(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.Model == "down" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"upstream_credentials_exhausted"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}],"usage":{"completion_tokens":1}}`))
+	}))
+	defer srv.Close()
+	p := NewProviders([]Provider{{Name: "r", BaseURL: srv.URL, APIKey: "k"}})
+	var steps atomic.Int32
+	ok, down := CheckModels(context.Background(), p, []string{"r:a", "r:down", "nope:x", "r:b"}, func(HealthResult) { steps.Add(1) })
+	require.Equal(t, []string{"r:a", "r:b"}, ok, "available models keep their order")
+	require.Len(t, down, 2)
+	require.Equal(t, "r:down", down[0].Model)
+	require.Contains(t, down[0].Err, "upstream_credentials_exhausted")
+	require.Equal(t, "nope:x", down[1].Model, "unknown providers count as unavailable")
+	require.EqualValues(t, 4, steps.Load())
+}

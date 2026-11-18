@@ -41,6 +41,7 @@ const (
 	defaultPinned     = "snapp/anthropic/claude-opus-5.5"
 	defaultMinQuality = 85.0
 	resumeWindow      = 24 * time.Hour
+	judgeRetry        = 30 * time.Minute
 )
 
 // ComboSpec describes one 9router combo the agent maintains and how its models are chosen.
@@ -326,7 +327,9 @@ func (a *Agent) tick(ctx context.Context) {
 		last = now
 		a.save(ctx, "lastBenchmark", last)
 	}
-	if !now.Before(a.NextBenchmark(last)) || a.interruptedBenchmark(ctx) {
+	var retry time.Time
+	a.load(ctx, "benchRetry", &retry)
+	if (!now.Before(a.NextBenchmark(last)) || a.interruptedBenchmark(ctx)) && !now.Before(retry) {
 		a.run(ctx, "benchmark", a.benchmark)
 		return
 	}
@@ -479,6 +482,11 @@ func (a *Agent) health(ctx context.Context) error {
 }
 
 func (a *Agent) benchmark(ctx context.Context) error {
+	if _, down := CheckModels(ctx, a.providers, []string{a.judge}, nil); len(down) > 0 && ctx.Err() == nil {
+		a.save(ctx, "benchRetry", time.Now().Add(judgeRetry))
+		return fmt.Errorf("the judge %s is unavailable, so the benchmark cannot grade answers; retrying in %s: %s",
+			a.judge, shortDuration(judgeRetry), down[0].Err)
+	}
 	if err := a.health(ctx); err != nil {
 		return fmt.Errorf("health check before benchmark: %w", err)
 	}

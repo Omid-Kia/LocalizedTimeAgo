@@ -143,6 +143,10 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
 .prm { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
 .prm .ex { font-size: 12px; color: var(--ink-3); margin-top: 4px; font-variant-numeric: tabular-nums; }
 .delta-up { color: var(--accent); } .delta-down { color: var(--ink-3); }
+.skipped { font-size: 12px; color: var(--ink-2); margin-top: 6px; }
+.skipped summary { cursor: pointer; }
+.skipped ul { margin: 6px 0 0; padding-left: 18px; } .skipped li { margin: 2px 0; overflow-wrap: anywhere; }
+.skipped .why { color: var(--ink-3); }
 .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
 .combo { list-style: none; margin: 8px 0 0; padding: 0; counter-reset: c; }
 .combo li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
@@ -246,6 +250,7 @@ td.ck, th.ck { width: 28px; text-align: center !important; }
     <div>
       <div class="progress"><div id="prog"></div></div>
       <div class="status"><span id="stat">Pick models and run.</span><span id="elapsed"></span></div>
+      <details class="skipped hidden" id="skip"></details>
     </div>
     <div class="tiles">
       <div class="tile"><div class="k">Succeeded</div><div class="v" id="tOk">–</div><div class="s" id="tOkS">&nbsp;</div></div>
@@ -277,6 +282,7 @@ td.ck, th.ck { width: 28px; text-align: center !important; }
     <div>
       <div class="progress"><div id="qprog"></div></div>
       <div class="status"><span id="qstat">Pick models and tasks, then run. Opus 5.5 writes reference answers and judges every answer.</span><span id="qelapsed"></span></div>
+      <details class="skipped hidden" id="qskip"></details>
     </div>
     <div class="tiles">
       <div class="tile"><div class="k">Best overall score</div><div class="v" id="qBest">–</div><div class="s" id="qBestS">&nbsp;</div></div>
@@ -572,16 +578,28 @@ function startSpeed() {
   const sp = S.sp; sp.results = []; renderSpeed();
   const p = new URLSearchParams({ models: [...S.selected].join(","), runs: $("#runs").value, concurrency: $("#conc").value, max_tokens: $("#maxt").value, prompt: $("#prompt").value });
   store.set("bench.prompt", $("#prompt").value);
-  sp.total = S.selected.size; sp.t0 = Date.now();
+  sp.total = S.selected.size; sp.t0 = Date.now(); renderSkipped($("#skip"), []);
   const es = new EventSource(API + "/run?" + p + "&token=" + encodeURIComponent(token())); sp.es = es; updateSel(); $("#run").textContent = "Running…";
   const tick = setInterval(() => { $("#elapsed").textContent = fmtDur(Date.now() - sp.t0) + eta(sp.t0, sp.results.length, sp.total); }, 500);
   $("#scancel").classList.remove("hidden"); $("#scancel").disabled = false;
   const progress = () => { $("#prog").style.width = (sp.results.length / sp.total) * 100 + "%"; $("#stat").textContent = `${sp.results.length} of ${sp.total} models done`; };
-  progress();
+  $("#stat").textContent = `Checking ${sp.total} models are available…`;
+  es.addEventListener("checked", (e) => { const d = JSON.parse(e.data); $("#stat").textContent = `Health check · ${d.done} of ${d.total} models`; $("#prog").style.width = (d.done / d.total) * 5 + "%"; });
+  es.addEventListener("start", (e) => { const d = JSON.parse(e.data); sp.total = d.total; sp.t0 = Date.now(); renderSkipped($("#skip"), d.skipped); progress(); });
   es.addEventListener("result", (e) => { sp.results.push(JSON.parse(e.data)); progress(); renderSpeed(); });
   const finish = (msg) => { es.close(); sp.es = null; clearInterval(tick); $("#scancel").classList.add("hidden"); $("#run").textContent = "Run speed benchmark"; updateSel(); if (msg) $("#stat").textContent = msg; };
-  es.addEventListener("done", (e) => { const d = JSON.parse(e.data), id = d.id; finish(`${d.cancelled ? "Cancelled" : "Done"} · ${sp.results.length} models · saved as ${id}`); loadSpeedHistory().then(() => { $("#hist").value = id; }); loadSpeedLatest(); });
+  es.addEventListener("done", (e) => { const d = JSON.parse(e.data), id = d.id;
+    if (!id) { renderSkipped($("#skip"), d.skipped); return finish(d.error ? "⚠ Not run: " + d.error : "Cancelled before the run started"); }
+    finish(`${d.cancelled ? "Cancelled" : "Done"} · ${sp.results.length} models · saved as ${id}`); loadSpeedHistory().then(() => { $("#hist").value = id; }); loadSpeedLatest(); });
   es.onerror = () => finish(sp.results.length < sp.total ? "Connection lost — is server.py still running?" : null);
+}
+// shortErr trims a provider error to its useful part, e.g. the upstream message inside nested JSON.
+const shortErr = (e) => { const t = String(e || ""), m = [...t.matchAll(/"message\\?":\\?"([^"\\]+)/g)].pop(); return (m ? m[1] : t).slice(0, 160); };
+function renderSkipped(el, skipped) {
+  const list = skipped || [];
+  el.classList.toggle("hidden", !list.length);
+  el.innerHTML = list.length ? `<summary>⚠ Skipped ${list.length} unavailable model${list.length === 1 ? "" : "s"}: the health check before the run got no answer, so ${list.length === 1 ? "it was" : "they were"} not tested.</summary><ul>` +
+    list.map((r) => `<li>${esc(r.model)} <span class="why">— ${esc(shortErr(r.err))}</span></li>`).join("") + "</ul>" : "";
 }
 const STATUS_LABEL = { running: " · running", interrupted: " · interrupted (partial)", cancelled: " · cancelled (partial)" };
 async function loadSpeedHistory() {
@@ -591,7 +609,7 @@ async function loadSpeedHistory() {
 async function openSpeedRun(id) {
   const d = await (await api("/history/" + id)).json(); if (d.error) return;
   $("#hist").value = id; S.sp.results = d.results; $("#prog").style.width = "100%";
-  $("#stat").textContent = `Viewing saved run ${d.at} · ${d.runs} runs · max ${d.max_tokens} tokens${STATUS_LABEL[d.status] || ""}`; $("#elapsed").textContent = ""; renderSpeed();
+  $("#stat").textContent = `Viewing saved run ${d.at} · ${d.runs} runs · max ${d.max_tokens} tokens${STATUS_LABEL[d.status] || ""}`; $("#elapsed").textContent = ""; renderSpeed(); renderSkipped($("#skip"), d.skipped);
 }
 async function loadSpeedLatest() { S.qa.speed = await (await api("/speed/latest")).json(); }
 
@@ -833,7 +851,9 @@ function startQuality() {
   qa.evalT0 = 0;
   const tick = setInterval(() => { $("#qelapsed").textContent = fmtDur(Date.now() - qa.t0) + (qa.evalT0 ? eta(qa.evalT0, qa.results.length, qa.total) : ""); }, 500);
   $("#qcancel").classList.remove("hidden"); $("#qcancel").disabled = false;
-  $("#qstat").textContent = "Getting Opus reference answers…"; $("#qprog").style.width = "2%";
+  $("#qstat").textContent = "Checking the models and the judge are available…"; $("#qprog").style.width = "1%"; renderSkipped($("#qskip"), []);
+  es.addEventListener("checked", (e) => { const d = JSON.parse(e.data); $("#qstat").textContent = `Health check · ${d.done} of ${d.total} models (including the judge)`; $("#qprog").style.width = (d.done / d.total) * 2 + "%"; });
+  es.addEventListener("start", (e) => { const d = JSON.parse(e.data); renderSkipped($("#qskip"), d.skipped); $("#qstat").textContent = "Getting Opus reference answers…"; });
   es.addEventListener("phase", (e) => { const d = JSON.parse(e.data);
     if (d.phase === "evaluate") { qa.total = d.total; qa.evalT0 = Date.now(); $("#qstat").textContent = `Answering and grading · 0 of ${d.total}`; }
     else $("#qstat").textContent = `Getting Opus reference answers for ${d.total} tasks (cached after first run)…`; });
@@ -842,7 +862,9 @@ function startQuality() {
     $("#qprog").style.width = (qa.results.length / Math.max(qa.total, 1)) * 100 + "%";
     $("#qstat").textContent = `Answering and grading · ${qa.results.length} of ${qa.total}`; renderQuality(); });
   const finish = (msg) => { es.close(); qa.es = null; clearInterval(tick); $("#qcancel").classList.add("hidden"); $("#qrun").textContent = "Run quality benchmark"; updateSel(); if (msg) $("#qstat").textContent = msg; };
-  es.addEventListener("done", (e) => { const d = JSON.parse(e.data), id = d.id; finish(`${d.cancelled ? "Cancelled" : "Done"} · ${qa.results.length} answers graded · saved as ${id}`); loadQualityHistory().then(() => { $("#qhist").value = id; }); });
+  es.addEventListener("done", (e) => { const d = JSON.parse(e.data), id = d.id;
+    if (!id) { renderSkipped($("#qskip"), d.skipped); return finish(d.error ? "⚠ Not run: " + d.error : "Cancelled before the run started"); }
+    finish(`${d.cancelled ? "Cancelled" : "Done"} · ${qa.results.length} answers graded · saved as ${id}`); loadQualityHistory().then(() => { $("#qhist").value = id; }); });
   es.onerror = () => finish(qa.results.length < qa.total || !qa.total ? "Connection lost — the run continues on the server and will appear under Past quality runs." : null);
 }
 async function loadQualityHistory() {
@@ -855,7 +877,7 @@ async function openQualityRun(id) {
   const qa = S.qa; $("#qhist").value = id; qa.results = d.results; qa.total = d.results.length; qa.sel = null;
   qa.runTasks = d.tasks.map((t) => qa.tasks.find((x) => x.id === t.id) || t);
   $("#detail").classList.add("hidden"); $("#qprog").style.width = "100%";
-  $("#qstat").textContent = `Viewing saved run ${d.at} · judge ${d.judge}` + (d.repeats > 1 ? ` · ${d.repeats} repeats per task` : "") + (STATUS_LABEL[d.status] || ""); $("#qelapsed").textContent = ""; renderQuality();
+  $("#qstat").textContent = `Viewing saved run ${d.at} · judge ${d.judge}` + (d.repeats > 1 ? ` · ${d.repeats} repeats per task` : "") + (STATUS_LABEL[d.status] || ""); $("#qelapsed").textContent = ""; renderQuality(); renderSkipped($("#qskip"), d.skipped);
 }
 
 /* ---------- scoring ---------- */
