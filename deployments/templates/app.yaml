@@ -107,6 +107,7 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.existingSecret }}
                   key: {{ .Values.llmbench.secretKeys.accessToken }}
+                  optional: true
             - name: LLMBENCH_KEY_SNAPP
               valueFrom:
                 secretKeyRef:

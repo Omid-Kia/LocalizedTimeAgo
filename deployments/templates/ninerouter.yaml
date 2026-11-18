@@ -12,6 +12,31 @@ spec:
   ports:
     - port: 20128
       targetPort: 20128
+{{- if .Values.nineRouter.routeHost }}
+---
+apiVersion: projectcontour.io/v1
+kind: HTTPProxy
+metadata:
+  name: {{ include "url-shortener.name" . }}-9router
+  labels:
+    {{- include "url-shortener.labels" . | nindent 4 }}
+    app.kubernetes.io/component: 9router
+spec:
+  ingressClassName: {{ .Values.ingressClassName }}
+  virtualhost:
+    fqdn: {{ .Values.nineRouter.routeHost }}
+    tls:
+      secretName: {{ .Values.tlsSecret }}
+      enableFallbackCertificate: true
+  routes:
+    - services:
+        - name: {{ include "url-shortener.name" . }}-9router
+          port: 20128
+      enableWebsockets: true
+      timeoutPolicy:
+        idleConnection: 300s
+        response: infinity
+{{- end }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -56,6 +81,14 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 20128
+          {{- if .Values.nineRouter.routeHost }}
+          env:
+            - name: INITIAL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: {{ .Values.nineRouter.secretKeys.initialPassword }}
+          {{- end }}
           volumeMounts:
             - name: data
               mountPath: /data

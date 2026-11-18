@@ -20,4 +20,7 @@ data:
   LLMBENCH_PROVIDERS: {{ include "url-shortener.llmbenchProviders" . | quote }}
   LLMBENCH_JUDGE: {{ .Values.llmbench.judge | quote }}
   LLMBENCH_WORKDIR: /scratch
+  {{- if not .Values.llmbench.auth }}
+  LLMBENCH_AUTH: "off"
+  {{- end }}
   {{- end }}
