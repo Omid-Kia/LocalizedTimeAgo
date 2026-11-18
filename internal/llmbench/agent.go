@@ -117,7 +117,7 @@ func AgentConfigFromEnv() (AgentConfig, error) {
 	if c.HealthEvery, err = time.ParseDuration(getenv("LLMBENCH_AGENT_HEALTH_EVERY", "1h")); err != nil || c.HealthEvery < time.Minute {
 		return c, fmt.Errorf("LLMBENCH_AGENT_HEALTH_EVERY must be a duration of at least 1m")
 	}
-	if c.BenchDay, c.BenchHour, c.BenchMinute, err = parseWeekly(getenv("LLMBENCH_AGENT_BENCHMARK", "sat 03:00")); err != nil {
+	if c.BenchDay, c.BenchHour, c.BenchMinute, err = parseWeekly(getenv("LLMBENCH_AGENT_BENCHMARK", "sat 01:00")); err != nil {
 		return c, err
 	}
 	if c.Mode != ModePropose && c.Mode != ModeAuto {

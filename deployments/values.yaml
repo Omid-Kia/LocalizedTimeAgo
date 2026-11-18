@@ -105,7 +105,7 @@ llmbench:
     # propose: changes wait for approval on the page; auto: applied straight to 9router.
     mode: propose
     healthEvery: 1h
-    benchmark: "sat 03:00"
+    benchmark: "sat 01:00"
   secretKeys:
     accessToken: llmbench-access-token
     snappKey: llmbench-key-snapp
