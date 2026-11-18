@@ -133,6 +133,9 @@ func (e *Engine) Run(ctx context.Context, models, taskIDs []string, workers, rep
 	results := make([]QualityResult, 0, len(cells))
 	pool(ctx, len(cells), workers, func(i int) {
 		r := e.evaluate(ctx, cells[i].model, cells[i].task, byTask[cells[i].task.ID])
+		if ctx.Err() != nil {
+			return
+		}
 		r.Rep = cells[i].rep
 		mu.Lock()
 		results = append(results, r)

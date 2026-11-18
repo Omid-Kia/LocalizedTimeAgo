@@ -76,7 +76,8 @@ func TestShortDuration(t *testing.T) {
 }
 
 func TestDesiredCombo(t *testing.T) {
-	a := &Agent{cfg: AgentConfig{Provider: "9router", Size: 3, Pinned: "snapp/anthropic/claude-opus-5.5"}}
+	a := &Agent{cfg: AgentConfig{Provider: "9router", Pinned: "snapp/anthropic/claude-opus-5.5"}}
+	overall := ComboSpec{Name: "c", RankBy: RankOverall, Pinned: true, Size: 3}
 	r := Ranking{Scores: []ModelScore{
 		{Model: "9router:a", Overall: 90}, {Model: "9router:b", Overall: 85},
 		{Model: "9router:c", Overall: 80}, {Model: "9router:d", Overall: 70},
@@ -92,9 +93,52 @@ func TestDesiredCombo(t *testing.T) {
 		}
 		return h
 	}
-	require.Equal(t, []string{"snapp/anthropic/claude-opus-5.5", "a", "b", "c"}, a.Desired(r, health()))
-	require.Equal(t, []string{"snapp/anthropic/claude-opus-5.5", "a", "c", "d"}, a.Desired(r, health("b")), "dead model swapped for next best")
-	require.Equal(t, []string{"a", "b", "c"}, a.Desired(r, health("snapp/anthropic/claude-opus-5.5")), "pinned model skipped while down")
+	require.Equal(t, []string{"snapp/anthropic/claude-opus-5.5", "a", "b", "c"}, a.Desired(overall, r, health()))
+	require.Equal(t, []string{"snapp/anthropic/claude-opus-5.5", "a", "c", "d"}, a.Desired(overall, r, health("b")), "dead model swapped for next best")
+	require.Equal(t, []string{"a", "b", "c"}, a.Desired(overall, r, health("snapp/anthropic/claude-opus-5.5")), "pinned model skipped while down")
+	unpinned := overall
+	unpinned.Pinned = false
+	require.Equal(t, []string{"a", "b", "c"}, a.Desired(unpinned, r, health()), "spec without pin")
+}
+
+func TestRank(t *testing.T) {
+	sc := func(m string, overall int, q, r, speed float64) ModelScore {
+		return ModelScore{Model: m, Overall: overall, Parts: ScoreParts{Quality: q, Reliability: r, Speed: ptr(speed)}}
+	}
+	scores := []ModelScore{
+		sc("balanced", 90, 92, 100, 70),
+		sc("smart-slow", 80, 100, 100, 30),
+		sc("fast-ok", 85, 88, 100, 95),
+		sc("fast-dumb", 60, 50, 100, 99),
+	}
+	names := func(l []ModelScore) []string {
+		var out []string
+		for _, s := range l {
+			out = append(out, s.Model)
+		}
+		return out
+	}
+	require.Equal(t, []string{"balanced", "fast-ok", "smart-slow", "fast-dumb"}, names(Rank(scores, ComboSpec{RankBy: RankOverall})))
+	require.Equal(t, []string{"smart-slow", "balanced", "fast-ok", "fast-dumb"}, names(Rank(scores, ComboSpec{RankBy: RankQuality})))
+	require.Equal(t, []string{"fast-ok", "balanced", "smart-slow"}, names(Rank(scores, ComboSpec{RankBy: RankSpeed, MinQuality: 85})),
+		"speed combo drops models below the quality floor")
+}
+
+func TestAgentConfigCombos(t *testing.T) {
+	t.Setenv("LLMBENCH_AGENT_COMBOS", `[{"name":"q","rankBy":"quality","pinned":true},{"name":"f","rankBy":"speed"}]`)
+	c, err := AgentConfigFromEnv()
+	require.NoError(t, err)
+	require.Len(t, c.Combos, 2)
+	require.Equal(t, 5, c.Combos[0].Size, "size defaults to LLMBENCH_AGENT_SIZE")
+	require.InDelta(t, defaultMinQuality, c.Combos[1].MinQuality, 1e-9, "speed combos get a quality floor")
+
+	t.Setenv("LLMBENCH_AGENT_COMBOS", `[{"name":"x","rankBy":"cheapest"}]`)
+	_, err = AgentConfigFromEnv()
+	require.Error(t, err)
+	t.Setenv("LLMBENCH_AGENT_COMBOS", "")
+	c, err = AgentConfigFromEnv()
+	require.NoError(t, err)
+	require.Equal(t, []ComboSpec{{Name: "snapp-combo", RankBy: RankOverall, Pinned: true, Size: 5}}, c.Combos)
 }
 
 func TestModelInfoIsChat(t *testing.T) {
@@ -125,6 +169,11 @@ func TestRouterAdmin(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/combos":
 			_, _ = w.Write([]byte(`[{"id":"c1","name":"snapp-combo","models":["x"]}]`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/combos":
+			var b struct{ Name string }
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"c2","name":"` + b.Name + `","models":[]}`))
 		case r.Method == http.MethodPut && r.URL.Path == "/api/combos/c1":
 			var b struct{ Models []string }
 			_ = json.NewDecoder(r.Body).Decode(&b)
@@ -143,6 +192,9 @@ func TestRouterAdmin(t *testing.T) {
 	require.NoError(t, a.SetModels(context.Background(), c.ID, []string{"a", "b"}))
 	require.Equal(t, []string{"a", "b"}, put)
 	require.Equal(t, 1, logins, "session cookie reused after the first login")
+	created, err := a.EnsureCombo(context.Background(), "snapp-fast")
+	require.NoError(t, err)
+	require.Equal(t, "c2", created.ID, "missing combo is created")
 
 	_, err = NewRouterAdmin(srv.URL, "wrong").Combo(context.Background(), "snapp-combo")
 	require.Error(t, err)

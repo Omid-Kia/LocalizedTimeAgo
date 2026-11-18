@@ -151,6 +151,7 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
 .hist .when { color: var(--ink-3); font-size: 12px; }
 .hist .chg { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
 @media (max-width: 860px) { .cols2 { grid-template-columns: 1fr; } }
+#agCombos { display: flex; flex-direction: column; gap: 18px; }
 .hidden { display: none !important; }
 @media (max-width: 860px) {
   .layout { grid-template-columns: 1fr; }
@@ -187,6 +188,7 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
       </div>
       <label class="f">Prompt<textarea id="prompt"></textarea></label>
       <button class="btn" id="run" disabled>Run speed benchmark</button>
+      <button class="btn ghost hidden" id="scancel">Cancel run</button>
       <label class="f">Past speed runs<select id="hist"><option value="">—</option></select></label>
     </div>
 
@@ -203,6 +205,7 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
       </div>
       <div class="note" id="qcost">Pick models and tasks.</div>
       <button class="btn" id="qrun" disabled>Run quality benchmark</button>
+      <button class="btn ghost hidden" id="qcancel">Cancel run</button>
       <label class="f">Past quality runs<select id="qhist"><option value="">—</option></select></label>
     </div>
     <div class="ctl hidden" id="agentCtl">
@@ -301,23 +304,17 @@ details { margin-top: 8px; } summary { cursor: pointer; font-size: 13px; color: 
   </main>
 
   <main id="agentView" class="hidden">
-    <div class="status"><span id="agStat">Loading…</span><span id="agNext"></span></div>
+    <div><div class="progress hidden" id="agProgWrap"><div id="agProg"></div></div>
+    <div class="status"><span id="agStat">Loading…</span><span style="display:flex;gap:12px;align-items:center"><span id="agNext"></span><button class="btn small ghost hidden" id="agCancel">Cancel</button></span></div></div>
     <div class="tiles">
-      <div class="tile"><div class="k">Combo health</div><div class="v" id="aCombo">–</div><div class="s" id="aComboS">&nbsp;</div></div>
+      <div class="tile"><div class="k">Combo members healthy</div><div class="v" id="aCombo">–</div><div class="s" id="aComboS">&nbsp;</div></div>
       <div class="tile"><div class="k">Healthy chat models</div><div class="v" id="aHealthy">–</div><div class="s" id="aHealthyS">&nbsp;</div></div>
       <div class="tile"><div class="k">Last benchmark</div><div class="v" id="aBench">–</div><div class="s" id="aBenchS">&nbsp;</div></div>
       <div class="tile"><div class="k">Mode</div><div class="v" id="aMode">–</div><div class="s" id="aModeS">&nbsp;</div></div>
     </div>
+    <div id="agCombos"></div>
     <div class="card">
-      <div class="chead"><div><h2 id="agComboTitle">Combo</h2><div class="sub" id="agComboSub"></div></div>
-        <button class="btn small hidden" id="agApply">Apply proposal</button></div>
-      <div class="cols2">
-        <div><div class="sub" style="margin:0">Now in 9router</div><ol class="combo" id="agNow"></ol></div>
-        <div><div class="sub" style="margin:0" id="agWantLbl">Agent would use</div><ol class="combo" id="agWant"></ol></div>
-      </div>
-    </div>
-    <div class="card">
-      <div class="chead"><div><h2>Ranking</h2><div class="sub" id="agRankSub">From the last scheduled benchmark. Opus is the judge, so it is not ranked; it is always put first in the combo while healthy.</div></div>
+      <div class="chead"><div><h2>Ranking</h2><div class="sub" id="agRankSub">From the last scheduled benchmark. Opus is the judge, so it is not ranked; combos with pinning put it first while healthy.</div></div>
         <button class="btn small ghost hidden" id="agOpenRun">Open run</button></div>
       <div style="overflow-x:auto"><table class="board" id="agRank"></table></div>
       <div class="empty" id="agRankEmpty">No benchmark yet. It runs on the schedule, or use “Run benchmark now”.</div>
@@ -432,6 +429,11 @@ function drawBars(el, emptyEl, rows, fmt, onTip, refVal) {
   });
 }
 
+const fmtDur = (ms) => { const s = Math.max(0, Math.round(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return h ? `${h}h ${String(m).padStart(2, "0")}m` : m ? `${m}m ${String(s % 60).padStart(2, "0")}s` : `${s}s`; };
+// eta estimates the time left from the pace since t0; it waits for a few results so the first slow answers don't mislead.
+const eta = (t0, done, total) => done >= 3 && total > done ? ` · ≈ ${fmtDur(((Date.now() - t0) / done) * (total - done))} left` : "";
+
 /* ---------- speed ---------- */
 const METRICS = {
   tps: { title: "Throughput by model", sub: "Output tokens ÷ total time. Higher is better.", fmt: (v) => v.toFixed(1), better: "high" },
@@ -467,12 +469,13 @@ function startSpeed() {
   store.set("bench.prompt", $("#prompt").value);
   sp.total = S.selected.size; sp.t0 = Date.now();
   const es = new EventSource(API + "/run?" + p + "&token=" + encodeURIComponent(token())); sp.es = es; updateSel(); $("#run").textContent = "Running…";
-  const tick = setInterval(() => { $("#elapsed").textContent = ((Date.now() - sp.t0) / 1000).toFixed(0) + "s"; }, 500);
+  const tick = setInterval(() => { $("#elapsed").textContent = fmtDur(Date.now() - sp.t0) + eta(sp.t0, sp.results.length, sp.total); }, 500);
+  $("#scancel").classList.remove("hidden"); $("#scancel").disabled = false;
   const progress = () => { $("#prog").style.width = (sp.results.length / sp.total) * 100 + "%"; $("#stat").textContent = `${sp.results.length} of ${sp.total} models done`; };
   progress();
   es.addEventListener("result", (e) => { sp.results.push(JSON.parse(e.data)); progress(); renderSpeed(); });
-  const finish = (msg) => { es.close(); sp.es = null; clearInterval(tick); $("#run").textContent = "Run speed benchmark"; updateSel(); if (msg) $("#stat").textContent = msg; };
-  es.addEventListener("done", (e) => { const id = JSON.parse(e.data).id; finish(`Done · ${sp.results.length} models · saved as ${id}`); loadSpeedHistory().then(() => { $("#hist").value = id; }); loadSpeedLatest(); });
+  const finish = (msg) => { es.close(); sp.es = null; clearInterval(tick); $("#scancel").classList.add("hidden"); $("#run").textContent = "Run speed benchmark"; updateSel(); if (msg) $("#stat").textContent = msg; };
+  es.addEventListener("done", (e) => { const d = JSON.parse(e.data), id = d.id; finish(`${d.cancelled ? "Cancelled" : "Done"} · ${sp.results.length} models · saved as ${id}`); loadSpeedHistory().then(() => { $("#hist").value = id; }); loadSpeedLatest(); });
   es.onerror = () => finish(sp.results.length < sp.total ? "Connection lost — is server.py still running?" : null);
 }
 async function loadSpeedHistory() {
@@ -682,29 +685,31 @@ function startQuality() {
   const p = new URLSearchParams({ models: [...S.selected].join(","), tasks: [...qa.selTasks].join(","), workers: $("#qworkers").value, repeats: $("#qrepeats").value, baseline: $("#baseline").checked ? "1" : "0" });
   qa.t0 = Date.now(); qa.total = 0;
   const es = new EventSource(API + "/quality/run?" + p + "&token=" + encodeURIComponent(token())); qa.es = es; updateSel(); $("#qrun").textContent = "Running…";
-  const tick = setInterval(() => { $("#qelapsed").textContent = ((Date.now() - qa.t0) / 1000).toFixed(0) + "s"; }, 500);
+  qa.evalT0 = 0;
+  const tick = setInterval(() => { $("#qelapsed").textContent = fmtDur(Date.now() - qa.t0) + (qa.evalT0 ? eta(qa.evalT0, qa.results.length, qa.total) : ""); }, 500);
+  $("#qcancel").classList.remove("hidden"); $("#qcancel").disabled = false;
   $("#qstat").textContent = "Getting Opus reference answers…"; $("#qprog").style.width = "2%";
   es.addEventListener("phase", (e) => { const d = JSON.parse(e.data);
-    if (d.phase === "evaluate") { qa.total = d.total; $("#qstat").textContent = `Answering and grading · 0 of ${d.total}`; }
+    if (d.phase === "evaluate") { qa.total = d.total; qa.evalT0 = Date.now(); $("#qstat").textContent = `Answering and grading · 0 of ${d.total}`; }
     else $("#qstat").textContent = `Getting Opus reference answers for ${d.total} tasks (cached after first run)…`; });
   es.addEventListener("warn", (e) => { $("#qstat").textContent = "⚠ " + JSON.parse(e.data).message; });
   es.addEventListener("result", (e) => { qa.results.push(JSON.parse(e.data));
     $("#qprog").style.width = (qa.results.length / Math.max(qa.total, 1)) * 100 + "%";
     $("#qstat").textContent = `Answering and grading · ${qa.results.length} of ${qa.total}`; renderQuality(); });
-  const finish = (msg) => { es.close(); qa.es = null; clearInterval(tick); $("#qrun").textContent = "Run quality benchmark"; updateSel(); if (msg) $("#qstat").textContent = msg; };
-  es.addEventListener("done", (e) => { const id = JSON.parse(e.data).id; finish(`Done · ${qa.results.length} answers graded · saved as ${id}`); loadQualityHistory().then(() => { $("#qhist").value = id; }); });
+  const finish = (msg) => { es.close(); qa.es = null; clearInterval(tick); $("#qcancel").classList.add("hidden"); $("#qrun").textContent = "Run quality benchmark"; updateSel(); if (msg) $("#qstat").textContent = msg; };
+  es.addEventListener("done", (e) => { const d = JSON.parse(e.data), id = d.id; finish(`${d.cancelled ? "Cancelled" : "Done"} · ${qa.results.length} answers graded · saved as ${id}`); loadQualityHistory().then(() => { $("#qhist").value = id; }); });
   es.onerror = () => finish(qa.results.length < qa.total || !qa.total ? "Connection lost — the run continues on the server and will appear under Past quality runs." : null);
 }
 async function loadQualityHistory() {
   const h = await (await api("/quality/history")).json();
-  $("#qhist").innerHTML = `<option value="">—</option>` + h.map((x) => `<option value="${x.id}">${x.at} · ${x.models} models · ${x.tasks} tasks${x.repeats > 1 ? " · ×" + x.repeats : ""}</option>`).join("");
+  $("#qhist").innerHTML = `<option value="">—</option>` + h.map((x) => `<option value="${x.id}">${x.at} · ${x.models} models · ${x.tasks} tasks${x.repeats > 1 ? " · ×" + x.repeats : ""}${x.agent ? " · agent" : ""}${x.cancelled ? " · cancelled" : ""}</option>`).join("");
 }
 async function openQualityRun(id) {
   const d = await (await api("/quality/history/" + id)).json(); if (d.error) return;
   const qa = S.qa; $("#qhist").value = id; qa.results = d.results; qa.total = d.results.length; qa.sel = null;
   qa.runTasks = d.tasks.map((t) => qa.tasks.find((x) => x.id === t.id) || t);
   $("#detail").classList.add("hidden"); $("#qprog").style.width = "100%";
-  $("#qstat").textContent = `Viewing saved run ${d.at} · judge ${d.judge}` + (d.repeats > 1 ? ` · ${d.repeats} repeats per task` : ""); $("#qelapsed").textContent = ""; renderQuality();
+  $("#qstat").textContent = `Viewing saved run ${d.at} · judge ${d.judge}` + (d.repeats > 1 ? ` · ${d.repeats} repeats per task` : "") + (d.cancelled ? " · cancelled, partial results" : ""); $("#qelapsed").textContent = ""; renderQuality();
 }
 
 /* ---------- agent ---------- */
@@ -724,39 +729,60 @@ function renderAgent(a) {
   }
   const health = a.health?.results || [], hmap = Object.fromEntries(health.map((h) => [h.model, h]));
   const ranked = a.ranking?.scores || [], prefix = a.config.provider + ":";
-  const score = Object.fromEntries(ranked.map((s) => [s.model.startsWith(prefix) ? s.model.slice(prefix.length) : s.model, s.overall]));
+  const strip = (m) => m.startsWith(prefix) ? m.slice(prefix.length) : m;
+  const byModel = Object.fromEntries(ranked.map((s) => [strip(s.model), s]));
   const set = (id, v, sub) => { $(id).textContent = v; $(id + "S").textContent = sub || "\u00a0"; };
-  $("#agStat").textContent = a.running ? `Running: ${a.running}…` : a.lastError ? "⚠ " + a.lastError : "Idle.";
+  const pr = a.progress, phaseName = { health: "health check", reference: "Opus reference answers", evaluate: "answering and grading" };
+  $("#agStat").textContent = pr ? `Running ${pr.job}` + (pr.phase ? ` · ${phaseName[pr.phase] || pr.phase} ${pr.done} of ${pr.total}` : "") +
+    (pr.phase ? eta(new Date(pr.phaseAt).getTime(), pr.done, pr.total) : "") + ` · ${fmtDur(Date.now() - new Date(pr.started))} so far`
+    : a.lastError ? "⚠ " + a.lastError : "Idle.";
+  $("#agProgWrap").classList.toggle("hidden", !pr?.total);
+  if (pr?.total) $("#agProg").style.width = (pr.done / pr.total) * 100 + "%";
+  $("#agCancel").classList.toggle("hidden", !pr); $("#agCancel").disabled = false;
   $("#agNext").textContent = `Next health check ${fmtTime(a.nextHealth)} · next benchmark ${fmtTime(a.nextBenchmark)}`;
-  $("#agMeta").innerHTML = `Combo <b>${esc(a.config.combo)}</b> in ${esc(a.config.provider)} · ${a.config.size} ranked models` +
-    (a.config.pinned ? ` + <b>${esc(a.config.pinned.split("/").pop())}</b> pinned first` : "") + `<br>Health every ${esc(a.healthEvery)} · benchmark ${esc(a.schedule)} · ${a.config.tasks.length} tasks` +
+  $("#agMeta").innerHTML = `${a.combos.length} combo${a.combos.length > 1 ? "s" : ""} in ${esc(a.config.provider)}: ` + a.combos.map((c) => `<b>${esc(c.spec.name)}</b>`).join(", ") +
+    (a.config.pinned ? `<br><b>${esc(a.config.pinned.split("/").pop())}</b> is pinned first where enabled` : "") + `<br>Health every ${esc(a.healthEvery)} · benchmark ${esc(a.schedule)} · ${a.config.tasks.length} tasks` +
     (a.passwordSet ? "" : `<br>⚠ 9router dashboard password not set, so combos can't be read or changed (Secret key <code>ninerouter-dashboard-password</code>).`);
   document.querySelectorAll("#agMode button").forEach((b) => b.classList.toggle("on", b.dataset.m === a.mode));
   $("#agHealth").disabled = $("#agBench").disabled = !!a.running;
 
-  const now = a.combo || [], up = now.filter((m) => hmap[m]?.ok).length;
-  set("#aCombo", a.combo ? `${up}/${now.length}` : "–", a.combo ? (up === now.length ? "all members healthy" : `${now.length - up} member(s) down`) : (a.comboError || "combo not readable"));
+  const members = [...new Set(a.combos.flatMap((c) => c.current || []))], up = members.filter((m) => hmap[m]?.ok).length;
+  set("#aCombo", members.length ? `${up}/${members.length}` : "–", members.length ? (up === members.length ? "all members healthy" : `${members.length - up} member(s) down`) : (a.comboError || "combos not readable"));
   const ok = health.filter((h) => h.ok).length;
   set("#aHealthy", health.length ? `${ok}/${health.length}` : "–", a.health?.at ? "checked " + ago(a.health.at) : "no health check yet");
   set("#aBench", a.ranking?.at && !a.ranking.at.startsWith("0001") ? ago(a.ranking.at) : "–", ranked.length ? `${ranked.length} models ranked` : "no benchmark yet");
   set("#aMode", a.mode === "auto" ? "Automatic" : "Propose", a.mode === "auto" ? "changes are applied to 9router" : "changes wait for your approval");
 
-  const li = (m, cls) => { const h = hmap[m]; const dot = h ? (h.ok ? "--good" : "--crit") : "--ink-3";
-    return `<li class="${cls || ""}"><span class="dot" style="background:var(${dot})" title="${h ? (h.ok ? "healthy" : esc(h.err)) : "not checked"}"></span>${esc(m)}<span class="sc">${score[m] != null ? score[m] : m === a.config.pinned ? "pinned" : ""}</span></li>`; };
-  const want = a.proposal?.to || a.desired || [];
-  $("#agComboTitle").textContent = `Combo · ${a.config.combo}`;
-  $("#agComboSub").textContent = a.proposal ? `Proposal from ${fmtTime(a.proposal.at)} (${a.proposal.reason}) waiting for approval.` : want.length && JSON.stringify(want) === JSON.stringify(now) ? "9router already matches the agent's choice." : "";
-  $("#agNow").innerHTML = now.length ? now.map((m) => li(m, want.length && !want.includes(m) ? "rem" : "")).join("") : `<li>${esc(a.comboError || "—")}</li>`;
-  $("#agWantLbl").textContent = a.proposal ? "Proposed" : "Agent would use";
-  $("#agWant").innerHTML = want.length ? want.map((m) => li(m, !now.includes(m) ? "add" : "")).join("") : "<li>— (needs a benchmark)</li>";
-  $("#agApply").classList.toggle("hidden", !a.proposal);
+  const RANK = { overall: { label: "overall score", col: (x) => x.overall },
+    quality: { label: "quality", col: (x) => Math.round(x.parts.q) },
+    speed: { label: "speed", col: (x) => x.parts.s == null ? "–" : Math.round(x.parts.s) } };
+  $("#agCombos").innerHTML = a.combos.map((c, ci) => {
+    const sp = c.spec, rk = RANK[sp.rankBy] || RANK.overall, now = c.current || [], want = c.proposal?.to || c.desired || [];
+    const li = (m, cls) => { const h = hmap[m], x = byModel[m], dot = h ? (h.ok ? "--good" : "--crit") : "--ink-3";
+      return `<li class="${cls || ""}"><span class="dot" style="background:var(${dot})" title="${h ? (h.ok ? "healthy" : esc(h.err)) : "not checked"}"></span>${esc(m)}<span class="sc">${x ? rk.col(x) : m === a.config.pinned ? "pinned" : ""}</span></li>`; };
+    const how = sp.rankBy === "speed" ? `fastest models with quality ≥ ${sp.minQuality} (% of Opus)` : sp.rankBy === "quality" ? "highest quality" : "best overall score";
+    const sub = c.proposal ? `Proposal from ${fmtTime(c.proposal.at)} (${esc(c.proposal.reason)}) waiting for approval.`
+      : c.missing ? "Not in 9router yet; it is created when a proposal is applied."
+      : want.length && JSON.stringify(want) === JSON.stringify(now) ? "9router already matches the agent's choice." : "";
+    return `<div class="card"><div class="chead"><div><h2>${esc(sp.name)}</h2>
+        <div class="sub">${(sp.pinned && a.config.pinned ? `${esc(a.config.pinned.split("/").pop())} first, then ` : "")}top ${sp.size} by ${how}. Numbers show each model's ${rk.label}. ${sub}</div></div>
+        ${c.proposal ? `<button class="btn small" data-apply="${ci}">Apply proposal</button>` : ""}</div>
+      <div class="cols2">
+        <div><div class="sub" style="margin:0">Now in 9router · tried in this order</div><ol class="combo">${now.length ? now.map((m) => li(m, want.length && !want.includes(m) ? "rem" : "")).join("") : `<li>${c.missing ? "— (combo does not exist yet)" : esc(a.comboError || "—")}</li>`}</ol></div>
+        <div><div class="sub" style="margin:0">${c.proposal ? "Proposed" : "Agent would use"}</div><ol class="combo">${want.length ? want.map((m) => li(m, !now.includes(m) ? "add" : "")).join("") : "<li>— (needs a benchmark)</li>"}</ol></div>
+      </div></div>`;
+  }).join("");
+  $("#agCombos").querySelectorAll("[data-apply]").forEach((b) => b.onclick = () => {
+    const name = a.combos[b.dataset.apply].spec.name;
+    agentAction(() => apiPost("/agent/apply?combo=" + encodeURIComponent(name)), `Write the proposed models into the 9router combo "${name}" now?`);
+  });
 
   $("#agRankEmpty").style.display = ranked.length ? "none" : "block";
   $("#agOpenRun").classList.toggle("hidden", !a.ranking?.runId);
-  const inCombo = new Set(now), f = (v) => v == null ? "–" : Math.round(v);
+  const inCombo = (m) => a.combos.filter((c) => (c.current || []).includes(m)).map((c) => c.spec.name), f = (v) => v == null ? "–" : Math.round(v);
   $("#agRank").innerHTML = !ranked.length ? "" : `<thead><tr><th>#</th><th class="bm">Model</th><th>Overall</th><th>Quality</th><th>Reliability</th><th>Speed</th><th>Token use</th><th>Health</th></tr></thead><tbody>` +
     ranked.map((s, i) => { const m = s.model.startsWith(prefix) ? s.model.slice(prefix.length) : s.model, h = hmap[m];
-      return `<tr><td>${i + 1}</td><td class="bm" title="${esc(m)}">${esc(m)}${inCombo.has(m) ? ` <span class="pill">in combo</span>` : ""}</td>
+      return `<tr><td>${i + 1}</td><td class="bm" title="${esc(m)}">${esc(m)}${inCombo(m).map((n) => ` <span class="pill">${esc(n)}</span>`).join("")}</td>
         <td class="ov"><span class="ovbar"><span style="width:${s.overall}%"></span></span><b>${s.overall}</b></td>
         <td>${f(s.parts.q)}</td><td>${f(s.parts.r)}</td><td>${f(s.parts.s)}</td><td>${f(s.parts.t)}</td>
         <td><span class="badge"><span class="dot" style="background:var(${h ? (h.ok ? "--good" : "--crit") : "--ink-3"})"></span>${h ? (h.ok ? "✓" : "✕") : "?"}</span></td></tr>`; }).join("") + "</tbody>";
@@ -768,7 +794,7 @@ function renderAgent(a) {
 
   const hist = a.history || [];
   $("#agHistEmpty").style.display = hist.length ? "none" : "block";
-  $("#agHist").innerHTML = hist.map((c) => `<li><div><b>${c.applied ? "✓ Applied" : c.err ? "✕ Failed" : "◐ Proposed"}</b> · ${esc(c.reason)} · by ${esc(c.by)} <span class="when">${fmtTime(c.at)}</span></div>
+  $("#agHist").innerHTML = hist.map((c) => `<li><div><b>${c.applied ? "✓ Applied" : c.err ? "✕ Failed" : "◐ Proposed"}</b>${c.combo ? " · " + esc(c.combo) : ""} · ${esc(c.reason)} · by ${esc(c.by)} <span class="when">${fmtTime(c.at)}</span></div>
     <div class="chg">− ${esc((c.from || []).join(", ") || "—")}<br>+ ${esc((c.to || []).join(", "))}</div>${c.err ? `<div class="err">${esc(c.err)}</div>` : ""}</li>`).join("");
 }
 async function agentAction(fn, confirmMsg) {
@@ -784,10 +810,12 @@ $("#selVisible").onclick = () => { document.querySelectorAll("#models .m").forEa
 $("#selNone").onclick = () => { S.selected.clear(); renderModels(); };
 $("#agHealth").onclick = () => agentAction(() => apiPost("/agent/run/health"));
 $("#agBench").onclick = () => agentAction(() => apiPost("/agent/run/benchmark"), "Benchmark every healthy chat model now? This makes roughly one model call plus one Opus judge call per model per task and can take an hour.");
-$("#agApply").onclick = () => agentAction(() => apiPost("/agent/apply"), "Write the proposed models into the 9router combo now?");
+$("#agCancel").onclick = () => { $("#agCancel").disabled = true; agentAction(() => apiPost("/agent/cancel"), "Cancel the running agent job? A cancelled benchmark keeps the previous ranking."); };
+$("#qcancel").onclick = () => { if (!confirm("Cancel this quality run? Answers graded so far are saved.")) return; $("#qcancel").disabled = true; apiPost("/quality/cancel").catch((e) => alert(e.message)); };
+$("#scancel").onclick = () => { $("#scancel").disabled = true; apiPost("/run/cancel").catch((e) => alert(e.message)); };
 $("#agOpenRun").onclick = () => { setView("quality"); openQualityRun(S.agent.ranking.runId); };
 document.querySelectorAll("#agMode button").forEach((b) => b.onclick = () => agentAction(() => apiPost("/agent/mode", { mode: b.dataset.m }),
-  b.dataset.m === "auto" ? "Let the agent change the 9router combo automatically after health checks and benchmarks?" : null));
+  b.dataset.m === "auto" ? "Let the agent change the 9router combos automatically after health checks and benchmarks?" : null));
 $("#run").onclick = startSpeed; $("#qrun").onclick = startQuality; $("#baseline").onchange = updateSel; $("#qrepeats").oninput = updateSel;
 document.querySelectorAll("#xmode button").forEach((b) => b.onclick = () => { document.querySelectorAll("#xmode button").forEach((x) => x.classList.toggle("on", x === b)); S.qa.xmode = b.dataset.x; renderScatter(aggregate().rows); });
 $("#hist").onchange = (e) => e.target.value && openSpeedRun(e.target.value);

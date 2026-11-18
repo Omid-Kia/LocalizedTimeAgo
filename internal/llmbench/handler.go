@@ -43,6 +43,8 @@ type Handler struct {
 	tasks     []Task
 	runner    *Runner
 	speedBusy atomic.Bool
+	cancelMu  sync.Mutex
+	cancels   map[string]context.CancelFunc
 	agent     *Agent
 	agentErr  string
 }
@@ -63,7 +65,7 @@ func New(ctx context.Context, cfg Config, db *gorm.DB) (*Handler, error) {
 		logrus.Warn("llmbench: access token disabled (LLMBENCH_AUTH=off); anyone who can reach /bench can start runs")
 	}
 	h := &Handler{
-		cfg: cfg, providers: providers, store: store, tasks: tasks, runner: runner,
+		cfg: cfg, providers: providers, store: store, tasks: tasks, runner: runner, cancels: map[string]context.CancelFunc{},
 		engine: NewEngine(providers, runner, store, cfg.Judge, tasks),
 	}
 	h.startAgent(ctx, db)
@@ -93,7 +95,11 @@ func (h *Handler) startAgent(ctx context.Context, db *gorm.DB) {
 	}
 	h.agent = NewAgent(ac, h.cfg.Judge, h.providers, h.engine, h.store, db, admin)
 	h.agent.Start(ctx)
-	logrus.WithFields(logrus.Fields{"combo": ac.Combo, "mode": ac.Mode, "provider": ac.Provider}).Info("llmbench agent started")
+	names := make([]string, 0, len(ac.Combos))
+	for _, c := range ac.Combos {
+		names = append(names, c.Name+"("+c.RankBy+")")
+	}
+	logrus.WithFields(logrus.Fields{"combos": strings.Join(names, ","), "mode": ac.Mode, "provider": ac.Provider}).Info("llmbench agent started")
 }
 
 // Register mounts the page and the token-protected API on e.
@@ -104,6 +110,9 @@ func (h *Handler) Register(e *echo.Echo) {
 	g.GET("/history", h.history(RunSpeed))
 	g.GET("/history/:id", h.runData(RunSpeed))
 	g.GET("/run", h.speedRun)
+	g.POST("/run/cancel", h.cancelRun(RunSpeed))
+	g.POST("/quality/cancel", h.cancelRun(RunQuality))
+	g.POST("/agent/cancel", h.agentCancel)
 	g.GET("/speed/latest", h.speedLatest)
 	g.GET("/quality/tasks", h.qualityTasks)
 	g.GET("/quality/history", h.history(RunQuality))
@@ -132,11 +141,45 @@ func (h *Handler) agentRun(c echo.Context) error {
 	return c.JSON(http.StatusAccepted, map[string]string{"started": c.Param("job")})
 }
 
+// runContext gives a run a context that survives the client disconnecting but can be cancelled from the page.
+func (h *Handler) runContext(c echo.Context, kind string) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(c.Request().Context()))
+	h.cancelMu.Lock()
+	h.cancels[kind] = cancel
+	h.cancelMu.Unlock()
+	return ctx, func() {
+		h.cancelMu.Lock()
+		delete(h.cancels, kind)
+		h.cancelMu.Unlock()
+		cancel()
+	}
+}
+
+func (h *Handler) cancelRun(kind string) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		h.cancelMu.Lock()
+		cancel := h.cancels[kind]
+		h.cancelMu.Unlock()
+		if cancel == nil {
+			return c.JSON(http.StatusNotFound, map[string]string{"error": "no " + kind + " run in progress"})
+		}
+		cancel()
+		return c.JSON(http.StatusOK, map[string]string{"cancelled": kind})
+	}
+}
+
+func (h *Handler) agentCancel(c echo.Context) error {
+	if h.agent == nil || !h.agent.Cancel() {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "no agent job running"})
+	}
+	return c.JSON(http.StatusOK, map[string]string{"cancelled": "agent"})
+}
+
 func (h *Handler) agentApply(c echo.Context) error {
 	if h.agent == nil {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "agent is not enabled"})
 	}
-	if err := h.agent.ApplyProposal(c.Request().Context()); err != nil {
+	if err := h.agent.ApplyProposal(c.Request().Context(), c.QueryParam("combo")); err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 	}
 	return c.JSON(http.StatusOK, map[string]string{"applied": "ok"})
@@ -234,7 +277,8 @@ func (h *Handler) speedRun(c echo.Context) error {
 	if prompt == "" {
 		prompt = DefaultSpeedPrompt
 	}
-	ctx := context.WithoutCancel(c.Request().Context())
+	ctx, done := h.runContext(c, RunSpeed)
+	defer done()
 	sse := newSSE(c)
 	defer sse.close()
 	sse.emit("start", map[string]int{"total": len(models)})
@@ -242,18 +286,23 @@ func (h *Handler) speedRun(c echo.Context) error {
 	results := make([]SpeedResult, 0, len(models))
 	pool(ctx, len(models), workers, func(i int) {
 		r := BenchSpeed(ctx, h.providers, models[i], runs, prompt, maxTokens)
+		if ctx.Err() != nil {
+			return
+		}
 		mu.Lock()
 		results = append(results, r)
 		mu.Unlock()
 		sse.emit("result", r)
 	})
-	data := map[string]any{"at": time.Now().Format(time.DateTime), "runs": runs, "max_tokens": maxTokens, "prompt": prompt, "results": results}
-	id, err := h.store.SaveRun(ctx, RunSpeed, map[string]any{"count": len(results), "runs": runs}, data)
+	cancelled := ctx.Err() != nil
+	data := map[string]any{"at": time.Now().Format(time.DateTime), "runs": runs, "max_tokens": maxTokens, "prompt": prompt,
+		"cancelled": cancelled, "results": results}
+	id, err := h.store.SaveRun(context.WithoutCancel(ctx), RunSpeed, map[string]any{"count": len(results), "runs": runs, "cancelled": cancelled}, data)
 	if err != nil {
 		logrus.WithError(err).Error("llmbench: save speed run")
 		sse.emit("warn", map[string]string{"message": err.Error()})
 	}
-	sse.emit("done", map[string]string{"id": id})
+	sse.emit("done", map[string]any{"id": id, "cancelled": cancelled})
 	return nil
 }
 
@@ -269,19 +318,21 @@ func (h *Handler) qualityRun(c echo.Context) error {
 	taskIDs := splitList(c.QueryParam("tasks"), len(h.tasks))
 	workers := intParam(c, "workers", 6, 1, maxWorkers)
 	repeats := intParam(c, "repeats", 1, 1, maxRepeats)
-	ctx := context.WithoutCancel(c.Request().Context())
+	ctx, done := h.runContext(c, RunQuality)
+	defer done()
 	sse := newSSE(c)
 	defer sse.close()
 	tasks, results := h.engine.Run(ctx, models, taskIDs, workers, repeats, sse.emit)
+	cancelled := ctx.Err() != nil
 	data := map[string]any{"at": time.Now().Format(time.DateTime), "judge": h.cfg.Judge, "race": h.runner.Race(),
-		"repeats": repeats, "tasks": tasks, "results": results}
-	summary := map[string]any{"models": len(models), "tasks": len(tasks), "repeats": repeats}
-	id, err := h.store.SaveRun(ctx, RunQuality, summary, data)
+		"repeats": repeats, "cancelled": cancelled, "tasks": tasks, "results": results}
+	summary := map[string]any{"models": len(models), "tasks": len(tasks), "repeats": repeats, "cancelled": cancelled}
+	id, err := h.store.SaveRun(context.WithoutCancel(ctx), RunQuality, summary, data)
 	if err != nil {
 		logrus.WithError(err).Error("llmbench: save quality run")
 		sse.emit("warn", map[string]string{"message": err.Error()})
 	}
-	sse.emit("done", map[string]string{"id": id})
+	sse.emit("done", map[string]any{"id": id, "cancelled": cancelled})
 	return nil
 }
 

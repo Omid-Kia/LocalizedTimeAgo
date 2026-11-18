@@ -27,7 +27,7 @@ data:
   {{- if and .enabled $.Values.nineRouter.enabled }}
   LLMBENCH_AGENT_ENABLED: "true"
   LLMBENCH_AGENT_PROVIDER: "9router"
-  LLMBENCH_AGENT_COMBO: {{ .combo | quote }}
+  LLMBENCH_AGENT_COMBOS: {{ toJson .combos | quote }}
   LLMBENCH_AGENT_SIZE: {{ .size | quote }}
   LLMBENCH_AGENT_PINNED: {{ .pinned | quote }}
   LLMBENCH_AGENT_MODE: {{ .mode | quote }}

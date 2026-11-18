@@ -117,6 +117,28 @@ func (a *RouterAdmin) Combo(ctx context.Context, name string) (*Combo, error) {
 	return nil, fmt.Errorf("combo %q not found in 9router", name)
 }
 
+// EnsureCombo returns the named combo, creating it empty when 9router does not have it yet.
+func (a *RouterAdmin) EnsureCombo(ctx context.Context, name string) (*Combo, error) {
+	list, err := a.Combos(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if list[i].Name == name {
+			return &list[i], nil
+		}
+	}
+	b, err := a.do(ctx, http.MethodPost, "/api/combos", map[string]any{"name": name, "models": []string{}}, true)
+	if err != nil {
+		return nil, fmt.Errorf("create combo %q: %w", name, err)
+	}
+	var c Combo
+	if err := json.Unmarshal(b, &c); err != nil || c.ID == "" {
+		return nil, fmt.Errorf("create combo %q: unexpected reply %s", name, truncate(string(b), 200))
+	}
+	return &c, nil
+}
+
 // SetModels replaces the models of the combo with the given ID.
 func (a *RouterAdmin) SetModels(ctx context.Context, id string, models []string) error {
 	_, err := a.do(ctx, http.MethodPut, "/api/combos/"+id, map[string]any{"models": models}, true)

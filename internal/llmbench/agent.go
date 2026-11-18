@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,21 +24,40 @@ const (
 	ModeAuto    = "auto"
 )
 
+// Combo ranking strategies.
 const (
-	pingTimeout   = 90 * time.Second
-	pingWorkers   = 8
-	agentTick     = time.Minute
-	historyKeep   = 50
-	agentWorkers  = 6
-	defaultTasks  = "02-lru,05-parallel-map,06-fix-search,08-retry,10-fix-race,12-write-tests,13-review-sql,14-goroutine-leak"
-	defaultPinned = "snapp/anthropic/claude-opus-5.5"
+	RankOverall = "overall"
+	RankQuality = "quality"
+	RankSpeed   = "speed"
 )
+
+const (
+	pingTimeout       = 90 * time.Second
+	pingWorkers       = 8
+	agentTick         = time.Minute
+	historyKeep       = 50
+	agentWorkers      = 6
+	defaultTasks      = "02-lru,05-parallel-map,06-fix-search,08-retry,10-fix-race,12-write-tests,13-review-sql,14-goroutine-leak"
+	defaultPinned     = "snapp/anthropic/claude-opus-5.5"
+	defaultMinQuality = 85.0
+)
+
+// ComboSpec describes one 9router combo the agent maintains and how its models are chosen.
+type ComboSpec struct {
+	Name   string `json:"name"`
+	RankBy string `json:"rankBy"`
+	// Pinned puts the agent's pinned model first while it is healthy.
+	Pinned bool `json:"pinned"`
+	// MinQuality is the lowest quality part (0–100) a model needs to enter a speed-ranked combo.
+	MinQuality float64 `json:"minQuality,omitempty"`
+	Size       int     `json:"size,omitempty"`
+}
 
 // AgentConfig controls the scheduled health checks, benchmarks and combo updates.
 type AgentConfig struct {
 	Enabled     bool          `json:"enabled"`
 	Provider    string        `json:"provider"`
-	Combo       string        `json:"combo"`
+	Combos      []ComboSpec   `json:"combos"`
 	Size        int           `json:"size"`
 	Pinned      string        `json:"pinned"`
 	Mode        string        `json:"mode"`
@@ -50,11 +70,14 @@ type AgentConfig struct {
 }
 
 // AgentConfigFromEnv reads LLMBENCH_AGENT_* settings.
+//
+// LLMBENCH_AGENT_COMBOS is a JSON list of combo specs, e.g.
+// [{"name":"snapp-combo","rankBy":"overall","pinned":true},{"name":"snapp-fast","rankBy":"speed","minQuality":85}].
+// Without it one overall-ranked combo named by LLMBENCH_AGENT_COMBO is maintained.
 func AgentConfigFromEnv() (AgentConfig, error) {
 	c := AgentConfig{
 		Enabled:  os.Getenv("LLMBENCH_AGENT_ENABLED") == "true",
 		Provider: getenv("LLMBENCH_AGENT_PROVIDER", "9router"),
-		Combo:    getenv("LLMBENCH_AGENT_COMBO", "snapp-combo"),
 		Pinned:   getenv("LLMBENCH_AGENT_PINNED", defaultPinned),
 		Mode:     getenv("LLMBENCH_AGENT_MODE", ModePropose),
 		Tasks:    splitList(getenv("LLMBENCH_AGENT_TASKS", defaultTasks), 64),
@@ -65,6 +88,30 @@ func AgentConfigFromEnv() (AgentConfig, error) {
 		return c, fmt.Errorf("LLMBENCH_AGENT_SIZE must be a positive number")
 	}
 	c.Size = size
+	if raw := os.Getenv("LLMBENCH_AGENT_COMBOS"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &c.Combos); err != nil {
+			return c, fmt.Errorf("LLMBENCH_AGENT_COMBOS is not valid JSON: %w", err)
+		}
+	} else {
+		c.Combos = []ComboSpec{{Name: getenv("LLMBENCH_AGENT_COMBO", "snapp-combo"), RankBy: RankOverall, Pinned: true}}
+	}
+	seen := map[string]bool{}
+	for i := range c.Combos {
+		s := &c.Combos[i]
+		if s.Name == "" || seen[s.Name] {
+			return c, fmt.Errorf("combo names must be set and unique")
+		}
+		seen[s.Name] = true
+		if s.RankBy != RankOverall && s.RankBy != RankQuality && s.RankBy != RankSpeed {
+			return c, fmt.Errorf("combo %q: rankBy must be %q, %q or %q", s.Name, RankOverall, RankQuality, RankSpeed)
+		}
+		if s.Size <= 0 {
+			s.Size = c.Size
+		}
+		if s.RankBy == RankSpeed && s.MinQuality <= 0 {
+			s.MinQuality = defaultMinQuality
+		}
+	}
 	if c.HealthEvery, err = time.ParseDuration(getenv("LLMBENCH_AGENT_HEALTH_EVERY", "1h")); err != nil || c.HealthEvery < time.Minute {
 		return c, fmt.Errorf("LLMBENCH_AGENT_HEALTH_EVERY must be a duration of at least 1m")
 	}
@@ -121,6 +168,7 @@ type Ranking struct {
 
 // Proposal is a combo change waiting for approval.
 type Proposal struct {
+	Combo  string    `json:"combo"`
 	At     time.Time `json:"at"`
 	Reason string    `json:"reason"`
 	From   []string  `json:"from"`
@@ -135,9 +183,19 @@ type Change struct {
 	Err     string `json:"err,omitempty"`
 }
 
+// Progress describes the running agent job.
+type Progress struct {
+	Job     string    `json:"job"`
+	Phase   string    `json:"phase"`
+	Done    int       `json:"done"`
+	Total   int       `json:"total"`
+	Started time.Time `json:"started"`
+	PhaseAt time.Time `json:"phaseAt"`
+}
+
 // AgentState is a key/value row holding the agent's persisted state as JSON.
 type AgentState struct {
-	Key       string `gorm:"primaryKey;size:32"`
+	Key       string `gorm:"primaryKey;size:64"`
 	Value     string `gorm:"type:jsonb"`
 	UpdatedAt time.Time
 }
@@ -145,7 +203,7 @@ type AgentState struct {
 // TableName keeps benchmark tables apart from application tables.
 func (AgentState) TableName() string { return "llmbench_agent_state" }
 
-// Agent runs scheduled health checks and benchmarks and keeps a 9router combo filled with the best models.
+// Agent runs scheduled health checks and benchmarks and keeps 9router combos filled with the best models.
 type Agent struct {
 	cfg       AgentConfig
 	judge     string
@@ -155,7 +213,8 @@ type Agent struct {
 	db        *gorm.DB
 	admin     *RouterAdmin
 	mu        sync.Mutex
-	running   string
+	progress  *Progress
+	cancel    context.CancelFunc
 	lastErr   string
 }
 
@@ -205,42 +264,78 @@ func (a *Agent) NextBenchmark(last time.Time) time.Time {
 // Trigger starts a job in the background; it returns false when another agent job is running.
 func (a *Agent) Trigger(ctx context.Context, job string) bool {
 	fn := map[string]func(context.Context) error{"health": a.health, "benchmark": a.benchmark}[job]
-	if fn == nil {
-		return false
-	}
-	a.mu.Lock()
-	busy := a.running != ""
-	a.mu.Unlock()
-	if busy {
+	if fn == nil || a.busy() {
 		return false
 	}
 	go a.run(context.WithoutCancel(ctx), job, fn)
 	return true
 }
 
-func (a *Agent) run(ctx context.Context, job string, fn func(context.Context) error) {
+// Cancel stops the running job; it returns false when nothing is running.
+func (a *Agent) Cancel() bool {
 	a.mu.Lock()
-	if a.running != "" {
+	defer a.mu.Unlock()
+	if a.cancel == nil {
+		return false
+	}
+	a.cancel()
+	return true
+}
+
+func (a *Agent) busy() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.progress != nil
+}
+
+func (a *Agent) run(ctx context.Context, job string, fn func(context.Context) error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	a.mu.Lock()
+	if a.progress != nil {
 		a.mu.Unlock()
 		return
 	}
-	a.running = job
+	now := time.Now()
+	a.progress = &Progress{Job: job, Started: now, PhaseAt: now}
+	a.cancel = cancel
 	a.mu.Unlock()
-	start := time.Now()
 	err := fn(ctx)
+	if err == nil && ctx.Err() != nil {
+		err = errors.New("cancelled")
+	}
 	a.mu.Lock()
-	a.running = ""
-	a.lastErr = ""
-	if err != nil {
+	took := time.Since(a.progress.Started).Round(time.Second).String()
+	a.progress, a.cancel, a.lastErr = nil, nil, ""
+	switch {
+	case ctx.Err() != nil:
+		a.lastErr = job + " cancelled"
+	case err != nil:
 		a.lastErr = fmt.Sprintf("%s failed: %v", job, err)
 	}
 	a.mu.Unlock()
-	log := logrus.WithFields(logrus.Fields{"job": job, "took": time.Since(start).Round(time.Second).String()})
+	log := logrus.WithFields(logrus.Fields{"job": job, "took": took})
 	if err != nil {
 		log.WithError(err).Error("llmbench agent: job failed")
 		return
 	}
 	log.Info("llmbench agent: job done")
+}
+
+func (a *Agent) setPhase(phase string, total int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.progress != nil {
+		a.progress.Phase, a.progress.Total, a.progress.Done, a.progress.PhaseAt = phase, total, 0, time.Now()
+	}
+}
+
+func (a *Agent) step() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.progress != nil {
+		a.progress.Done++
+	}
 }
 
 func (a *Agent) health(ctx context.Context) error {
@@ -258,6 +353,7 @@ func (a *Agent) health(ctx context.Context) error {
 			chat = append(chat, m.ID)
 		}
 	}
+	a.setPhase("health", len(chat))
 	results := make([]HealthResult, len(chat))
 	pool(ctx, len(chat), pingWorkers, func(i int) {
 		secs, err := c.Ping(ctx, chat[i], pingTimeout)
@@ -265,9 +361,12 @@ func (a *Agent) health(ctx context.Context) error {
 		if err != nil {
 			results[i].Err = err.Error()
 		}
+		a.step()
 	})
-	report := HealthReport{At: time.Now(), Results: results}
-	a.save(ctx, "health", report)
+	if ctx.Err() != nil {
+		return errors.New("cancelled")
+	}
+	a.save(ctx, "health", HealthReport{At: time.Now(), Results: results})
 	return a.reconcile(ctx, "health check")
 }
 
@@ -292,11 +391,29 @@ func (a *Agent) benchmark(ctx context.Context) error {
 		return errors.New("no healthy models to benchmark")
 	}
 	models = append(models, a.judge)
-	tasks, results := a.engine.Run(ctx, models, a.cfg.Tasks, agentWorkers, 1, func(string, any) {})
-	data := map[string]any{"at": time.Now().Format(time.DateTime), "judge": a.judge, "repeats": 1, "agent": true, "tasks": tasks, "results": results}
-	id, err := a.store.SaveRun(ctx, RunQuality, map[string]any{"models": len(models), "tasks": len(tasks), "repeats": 1, "agent": true}, data)
+	tasks, results := a.engine.Run(ctx, models, a.cfg.Tasks, agentWorkers, 1, func(ev string, data any) {
+		switch ev {
+		case "phase":
+			if m, ok := data.(map[string]any); ok {
+				phase, _ := m["phase"].(string)
+				total, _ := m["total"].(int)
+				a.setPhase(phase, total)
+			}
+		case "result":
+			a.step()
+		}
+	})
+	cancelled := ctx.Err() != nil
+	saveCtx := context.WithoutCancel(ctx)
+	data := map[string]any{"at": time.Now().Format(time.DateTime), "judge": a.judge, "repeats": 1, "agent": true,
+		"cancelled": cancelled, "tasks": tasks, "results": results}
+	id, err := a.store.SaveRun(saveCtx, RunQuality,
+		map[string]any{"models": len(models), "tasks": len(tasks), "repeats": 1, "agent": true, "cancelled": cancelled}, data)
 	if err != nil {
 		return err
+	}
+	if cancelled {
+		return errors.New("cancelled; partial run saved, ranking unchanged")
 	}
 	var scores []ModelScore
 	for _, s := range ScoreModels(results, a.judge) {
@@ -308,8 +425,42 @@ func (a *Agent) benchmark(ctx context.Context) error {
 	return a.reconcile(ctx, "weekly benchmark")
 }
 
-// Desired builds the combo the agent wants: the pinned model first when healthy, then the best healthy models.
-func (a *Agent) Desired(r Ranking, h HealthReport) []string {
+// Rank orders ranked models for a combo spec. Speed-ranked combos only admit models whose quality part reaches
+// MinQuality; ties fall back to the overall score.
+func Rank(scores []ModelScore, spec ComboSpec) []ModelScore {
+	out := make([]ModelScore, 0, len(scores))
+	for _, s := range scores {
+		if spec.RankBy == RankSpeed && (s.Parts.Speed == nil || s.Parts.Quality < spec.MinQuality) {
+			continue
+		}
+		out = append(out, s)
+	}
+	key := func(s ModelScore) float64 {
+		switch spec.RankBy {
+		case RankQuality:
+			return s.Parts.Quality
+		case RankSpeed:
+			return *s.Parts.Speed
+		default:
+			return float64(s.Overall)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ki, kj := key(out[i]), key(out[j])
+		if ki != kj {
+			return ki > kj
+		}
+		if out[i].Parts.Reliability != out[j].Parts.Reliability {
+			return out[i].Parts.Reliability > out[j].Parts.Reliability
+		}
+		return out[i].Overall > out[j].Overall
+	})
+	return out
+}
+
+// Desired builds a combo: the pinned model first when the spec pins it and it is healthy, then the best healthy
+// models for the spec's ranking.
+func (a *Agent) Desired(spec ComboSpec, r Ranking, h HealthReport) []string {
 	healthy := map[string]bool{}
 	for _, x := range h.Results {
 		if x.OK {
@@ -317,15 +468,16 @@ func (a *Agent) Desired(r Ranking, h HealthReport) []string {
 		}
 	}
 	var out []string
-	if a.cfg.Pinned != "" && healthy[a.cfg.Pinned] {
+	pinned := spec.Pinned && a.cfg.Pinned != "" && healthy[a.cfg.Pinned]
+	if pinned {
 		out = append(out, a.cfg.Pinned)
 	}
 	prefix := a.cfg.Provider + ":"
-	for _, s := range r.Scores {
-		m := strings.TrimPrefix(s.Model, prefix)
-		if len(out) >= a.cfg.Size+boolInt(a.cfg.Pinned != "" && healthy[a.cfg.Pinned]) {
+	for _, s := range Rank(r.Scores, spec) {
+		if len(out) >= spec.Size+boolInt(pinned) {
 			break
 		}
+		m := strings.TrimPrefix(s.Model, prefix)
 		if healthy[m] && m != a.cfg.Pinned && !slices.Contains(out, m) {
 			out = append(out, m)
 		}
@@ -341,38 +493,52 @@ func (a *Agent) reconcile(ctx context.Context, reason string) error {
 	if len(r.Scores) == 0 || !a.admin.Configured() {
 		return nil
 	}
-	desired := a.Desired(r, h)
-	if len(desired) < min(a.cfg.Size, len(r.Scores)) {
-		return fmt.Errorf("only %d healthy ranked models, combo left unchanged", len(desired))
+	var errs []error
+	for _, spec := range a.cfg.Combos {
+		if err := a.reconcileCombo(ctx, spec, r, h, reason); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", spec.Name, err))
+		}
 	}
-	combo, err := a.admin.Combo(ctx, a.cfg.Combo)
+	return errors.Join(errs...)
+}
+
+func (a *Agent) reconcileCombo(ctx context.Context, spec ComboSpec, r Ranking, h HealthReport, reason string) error {
+	desired := a.Desired(spec, r, h)
+	if len(desired) == 0 {
+		return errors.New("no healthy ranked model fits this combo, left unchanged")
+	}
+	current, err := a.admin.EnsureCombo(ctx, spec.Name)
 	if err != nil {
 		return err
 	}
-	if slices.Equal(combo.Models, desired) {
-		a.clear(ctx, "proposal")
+	if slices.Equal(current.Models, desired) {
+		a.clear(ctx, "proposal:"+spec.Name)
 		return nil
 	}
-	p := Proposal{At: time.Now(), Reason: reason, From: combo.Models, To: desired}
+	p := Proposal{Combo: spec.Name, At: time.Now(), Reason: reason, From: current.Models, To: desired}
 	if a.Mode(ctx) == ModeAuto {
 		return a.apply(ctx, p, "agent")
 	}
-	a.save(ctx, "proposal", p)
+	var prev Proposal
+	if a.load(ctx, "proposal:"+spec.Name, &prev) && slices.Equal(prev.To, desired) {
+		return nil
+	}
+	a.save(ctx, "proposal:"+spec.Name, p)
 	a.record(ctx, Change{Proposal: p, By: "agent"})
 	return nil
 }
 
-// ApplyProposal writes the pending proposal to 9router.
-func (a *Agent) ApplyProposal(ctx context.Context) error {
+// ApplyProposal writes the pending proposal for a combo to 9router.
+func (a *Agent) ApplyProposal(ctx context.Context, combo string) error {
 	var p Proposal
-	if !a.load(ctx, "proposal", &p) || len(p.To) == 0 {
-		return errors.New("no pending proposal")
+	if !a.load(ctx, "proposal:"+combo, &p) || len(p.To) == 0 {
+		return fmt.Errorf("no pending proposal for %q", combo)
 	}
 	return a.apply(ctx, p, "user")
 }
 
 func (a *Agent) apply(ctx context.Context, p Proposal, by string) error {
-	combo, err := a.admin.Combo(ctx, a.cfg.Combo)
+	combo, err := a.admin.EnsureCombo(ctx, p.Combo)
 	if err == nil {
 		p.From = combo.Models
 		err = a.admin.SetModels(ctx, combo.ID, p.To)
@@ -381,7 +547,7 @@ func (a *Agent) apply(ctx context.Context, p Proposal, by string) error {
 	if err != nil {
 		ch.Err = err.Error()
 	} else {
-		a.clear(ctx, "proposal")
+		a.clear(ctx, "proposal:"+p.Combo)
 	}
 	a.record(ctx, ch)
 	return err
@@ -409,44 +575,70 @@ func (a *Agent) SetMode(ctx context.Context, mode string) error {
 func (a *Agent) Status(ctx context.Context) map[string]any {
 	var h HealthReport
 	var r Ranking
-	var p Proposal
 	var hist []Change
 	var last time.Time
 	a.load(ctx, "health", &h)
 	a.load(ctx, "ranking", &r)
-	hasProposal := a.load(ctx, "proposal", &p)
 	a.load(ctx, "history", &hist)
 	a.load(ctx, "lastBenchmark", &last)
 	a.mu.Lock()
-	running, lastErr := a.running, a.lastErr
+	var progress *Progress
+	if a.progress != nil {
+		p := *a.progress
+		progress = &p
+	}
+	lastErr := a.lastErr
 	a.mu.Unlock()
-	out := map[string]any{
+
+	var current map[string][]string
+	var comboErr string
+	if a.admin.Configured() {
+		if list, err := a.admin.Combos(ctx); err == nil {
+			current = map[string][]string{}
+			for _, c := range list {
+				current[c.Name] = c.Models
+			}
+		} else {
+			comboErr = err.Error()
+		}
+	}
+	combos := make([]map[string]any, 0, len(a.cfg.Combos))
+	for _, spec := range a.cfg.Combos {
+		c := map[string]any{"spec": spec}
+		if models, ok := current[spec.Name]; ok {
+			c["current"] = models
+		} else if current != nil {
+			c["missing"] = true
+		}
+		if len(r.Scores) > 0 {
+			c["desired"] = a.Desired(spec, r, h)
+		}
+		var p Proposal
+		if a.load(ctx, "proposal:"+spec.Name, &p) {
+			c["proposal"] = p
+		}
+		combos = append(combos, c)
+	}
+	running := ""
+	if progress != nil {
+		running = progress.Job
+	}
+	return map[string]any{
 		"enabled": true, "config": a.cfg, "mode": a.Mode(ctx), "judge": a.judge,
 		"schedule":      fmt.Sprintf("every %s at %02d:%02d", a.cfg.BenchDay, a.cfg.BenchHour, a.cfg.BenchMinute),
 		"healthEvery":   shortDuration(a.cfg.HealthEvery),
 		"passwordSet":   a.admin.Configured(),
 		"running":       running,
+		"progress":      progress,
 		"lastError":     lastErr,
+		"comboError":    comboErr,
 		"health":        h,
 		"ranking":       r,
+		"combos":        combos,
 		"history":       hist,
 		"nextHealth":    h.At.Add(a.cfg.HealthEvery),
 		"nextBenchmark": a.NextBenchmark(last),
 	}
-	if hasProposal {
-		out["proposal"] = p
-	}
-	if len(r.Scores) > 0 {
-		out["desired"] = a.Desired(r, h)
-	}
-	if a.admin.Configured() {
-		if c, err := a.admin.Combo(ctx, a.cfg.Combo); err == nil {
-			out["combo"] = c.Models
-		} else {
-			out["comboError"] = err.Error()
-		}
-	}
-	return out
 }
 
 func (a *Agent) record(ctx context.Context, c Change) {
@@ -461,7 +653,8 @@ func (a *Agent) record(ctx context.Context, c Change) {
 
 func (a *Agent) load(ctx context.Context, key string, v any) bool {
 	var rows []AgentState
-	if err := a.db.WithContext(ctx).Where("key = ?", key).Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
+	err := a.db.WithContext(context.WithoutCancel(ctx)).Where("key = ?", key).Limit(1).Find(&rows).Error
+	if err != nil || len(rows) == 0 {
 		return false
 	}
 	return json.Unmarshal([]byte(rows[0].Value), v) == nil
@@ -470,7 +663,7 @@ func (a *Agent) load(ctx context.Context, key string, v any) bool {
 func (a *Agent) save(ctx context.Context, key string, v any) {
 	b, err := json.Marshal(v)
 	if err == nil {
-		err = a.db.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).
+		err = a.db.WithContext(context.WithoutCancel(ctx)).Clauses(clause.OnConflict{UpdateAll: true}).
 			Create(&AgentState{Key: key, Value: string(b), UpdatedAt: time.Now()}).Error
 	}
 	if err != nil {
@@ -479,7 +672,7 @@ func (a *Agent) save(ctx context.Context, key string, v any) {
 }
 
 func (a *Agent) clear(ctx context.Context, key string) {
-	if err := a.db.WithContext(ctx).Where("key = ?", key).Delete(&AgentState{}).Error; err != nil {
+	if err := a.db.WithContext(context.WithoutCancel(ctx)).Where("key = ?", key).Delete(&AgentState{}).Error; err != nil {
 		logrus.WithError(err).WithField("key", key).Error("llmbench agent: clear state")
 	}
 }

@@ -86,10 +86,22 @@ llmbench:
   # Needs nineRouter.enabled and the ninerouter-dashboard-password key in llmbench.secretName.
   agent:
     enabled: true
-    combo: snapp-combo
+    # Ranked models per combo (plus the pinned model where enabled).
     size: 5
-    # Always first in the combo while healthy; never benchmarked (it is the judge).
+    # First in combos with pinned: true while healthy; never benchmarked (it is the judge).
     pinned: snapp/anthropic/claude-opus-5.5
+    # Each combo is created in 9router on first apply. rankBy: overall | quality | speed.
+    # Speed combos only admit models whose quality reaches minQuality (% of Opus).
+    combos:
+      - name: snapp-combo
+        rankBy: overall
+        pinned: true
+      - name: snapp-quality
+        rankBy: quality
+        pinned: true
+      - name: snapp-fast
+        rankBy: speed
+        minQuality: 85
     # propose: changes wait for approval on the page; auto: applied straight to 9router.
     mode: propose
     healthEvery: 1h
