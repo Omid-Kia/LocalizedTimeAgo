@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -331,11 +332,23 @@ func (h *Handler) speedLatest(c echo.Context) error {
 }
 
 func (h *Handler) qualityTasks(c echo.Context) error {
-	return c.JSON(http.StatusOK, map[string]any{"judge": h.engine.Judge(), "race": h.runner.Race(), "tasks": h.tasks})
+	ctx, cancel := context.WithTimeout(c.Request().Context(), modelsTimeout)
+	defer cancel()
+	ids, errs := h.providers.JudgeModels(ctx)
+	warns := make([]string, 0, len(errs))
+	for name, err := range errs {
+		warns = append(warns, fmt.Sprintf("%s unreachable: %v", name, err))
+	}
+	sort.Strings(warns)
+	return c.JSON(http.StatusOK, map[string]any{
+		"judge": h.engine.Judge(), "race": h.runner.Race(), "tasks": h.tasks,
+		"judgeModels": ids, "warnings": warns,
+	})
 }
 
-// judgePut switches the judge model. Its answers are the reference and the baseline, so it is checked against
-// the provider's model list first: a typo would otherwise silently fall back to a backup judge on every run.
+// judgePut switches the judge model. The model is not checked against the provider's live list: a judge is
+// often chosen because it is missing from that list right now (it is down, or the provider is unreachable),
+// and a typo only costs a fallback to a backup judge on the next run. The provider must be configured.
 func (h *Handler) judgePut(c echo.Context) error {
 	var body struct {
 		Judge string `json:"judge"`
@@ -352,27 +365,31 @@ func (h *Handler) judgePut(c echo.Context) error {
 	if !ok {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "unknown provider " + name})
 	}
+	warning := ""
 	for _, p := range h.cfg.Providers {
 		if p.Name == name && p.APIKey == "" {
-			return c.JSON(http.StatusBadRequest, map[string]string{"error": "provider " + name + " has no API key"})
+			warning = "provider " + name + " has no API key, the judge will not answer"
 		}
 	}
 	ctx, cancel := context.WithTimeout(c.Request().Context(), modelsTimeout)
 	defer cancel()
-	infos, err := client.ListModelInfo(ctx)
-	if err != nil {
-		return c.JSON(http.StatusBadGateway, map[string]string{"error": err.Error()})
-	}
-	for _, m := range infos {
-		if m.ID == model {
-			if err := h.store.SaveJudge(context.WithoutCancel(ctx), judge); err != nil {
-				return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	if infos, err := client.ListModelInfo(ctx); err == nil {
+		found := false
+		for _, m := range infos {
+			if m.ID == model {
+				found = true
+				break
 			}
-			h.engine.SetJudge(judge)
-			return c.JSON(http.StatusOK, map[string]string{"judge": judge})
+		}
+		if !found && warning == "" {
+			warning = fmt.Sprintf("%s does not offer model %q right now", name, model)
 		}
 	}
-	return c.JSON(http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("%s does not offer model %q", name, model)})
+	if err := h.store.SaveJudge(context.WithoutCancel(ctx), judge); err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
+	h.engine.SetJudge(judge)
+	return c.JSON(http.StatusOK, map[string]string{"judge": judge, "warning": warning})
 }
 
 func (h *Handler) speedRun(c echo.Context) error {

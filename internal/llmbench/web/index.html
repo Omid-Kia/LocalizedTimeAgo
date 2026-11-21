@@ -217,7 +217,7 @@ td.ck, th.ck { width: 28px; text-align: center !important; }
           <button id="tAll" style="margin-left:auto">All</button><button id="tNone">None</button></div>
         <div class="list" id="tasks" style="max-height:26vh;margin-top:4px"></div>
       </div>
-      <label class="f">Judge<select id="qjudge" title="Grades every answer; its own answer is the reference and the baseline"></select></label>
+      <label class="f">Judge<input id="qjudge" list="qjudgeList" placeholder="provider:model" title="Grades every answer; its own answer is the reference and the baseline"><datalist id="qjudgeList"></datalist></label>
       <label class="check"><input type="checkbox" id="baseline" checked> Include the judge as baseline (reuses its reference answers)</label>
       <div class="row3" style="grid-template-columns:1fr 1fr">
         <label class="f">Parallel requests<input type="number" id="qworkers" value="6" min="1" max="24"></label>
@@ -429,7 +429,7 @@ async function api(path, retry = true) {
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } },
                 set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
-const S = { view: "speed", models: [], selected: new Set(),
+const S = { view: "speed", models: [], judgeModels: [], selected: new Set(),
   sp: { results: [], metric: "tps", sortK: "tps", sortAsc: false, es: null, t0: 0, total: 0 },
   qa: { tasks: [], judge: "", selTasks: new Set(), results: [], runTasks: [], metric: "pct", es: null, t0: 0, total: 0, sel: null, speed: {}, xmode: "tps" } };
 
@@ -1200,13 +1200,17 @@ document.querySelectorAll("#tbl th[data-k]").forEach((th) => th.onclick = () => 
 addEventListener("resize", () => { if (S.view === "quality") renderScatter(aggregate().rows); });
 
 function fillJudge() {
-  const cur = S.qa.judge, opts = [...new Set([cur, ...S.models].filter(Boolean))];
-  $("#qjudge").innerHTML = opts.map((m) => `<option value="${esc(m)}"${m === cur ? " selected" : ""}>${esc(m)}</option>`).join("");
+  const cur = S.qa.judge, opts = [...new Set([cur, ...(S.judgeModels || [])].filter(Boolean))];
+  $("#qjudgeList").innerHTML = opts.map((m) => `<option value="${esc(m)}"></option>`).join("");
+  $("#qjudge").value = cur;
 }
 async function setJudge(j) {
+  j = (j || "").trim();
+  if (!j) return;
   try {
-    await apiPut("/judge", { judge: j });
-    S.qa.judge = j; $("#base").textContent = `${S.baseTxt} · judge ${j}`; renderQuality();
+    const d = await apiPut("/judge", { judge: j });
+    S.qa.judge = d.judge || j; $("#base").textContent = `${S.baseTxt} · judge ${S.qa.judge}`; renderQuality();
+    if (d.warning) $("#qstat").textContent = "Judge set to " + S.qa.judge + " — " + d.warning;
   } catch (e) { alert(e.message); fillJudge(); }
 }
 (async () => {
@@ -1215,8 +1219,10 @@ async function setJudge(j) {
     if (d.error) throw new Error(d.error);
     S.models = d.models; S.baseTxt = `${d.base} · ${d.models.length} models` + (qt.race ? "" : " · race detector off") + (d.warnings?.length ? " · ⚠ " + d.warnings.join("; ") : "");
     $("#base").textContent = `${S.baseTxt} · judge ${qt.judge}`;
-    S.qa.tasks = qt.tasks; S.qa.judge = qt.judge; fillJudge();
+    S.qa.tasks = qt.tasks; S.qa.judge = qt.judge; S.judgeModels = qt.judgeModels || [];
+    fillJudge();
     $("#qjudge").onchange = () => setJudge($("#qjudge").value);
+    $("#qjudge").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); setJudge($("#qjudge").value); } };
     $("#prompt").value = store.get("bench.prompt") || d.prompt;
     try { JSON.parse(store.get("bench.sel") || "[]").forEach((m) => d.models.includes(m) && S.selected.add(m)); } catch {}
     let st = null; try { st = JSON.parse(store.get("bench.tasks")); } catch {}

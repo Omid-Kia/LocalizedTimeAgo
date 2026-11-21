@@ -89,6 +89,47 @@ func (p *Providers) ListModels(ctx context.Context) ([]string, []string) {
 	return ids, warns
 }
 
+// JudgeModels lists the models that can be used as a judge: every provider, hidden ones included, and
+// combos too (a combo is a valid ordered fallback list). Providers that cannot be reached are reported
+// separately instead of dropping their models silently.
+func (p *Providers) JudgeModels(ctx context.Context) ([]string, map[string]string) {
+	if p == nil {
+		return nil, nil
+	}
+	type res struct {
+		ids []string
+		err error
+	}
+	out := make([]res, len(p.order))
+	var wg sync.WaitGroup
+	for i, name := range p.order {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			infos, err := p.clients[name].ListModelInfo(ctx)
+			var ids []string
+			for _, m := range infos {
+				ids = append(ids, m.ID)
+			}
+			sort.Strings(ids)
+			out[i] = res{ids, err}
+		}()
+	}
+	wg.Wait()
+	var ids []string
+	errs := map[string]string{}
+	for i, name := range p.order {
+		if out[i].err != nil {
+			errs[name] = out[i].err.Error()
+			continue
+		}
+		for _, id := range out[i].ids {
+			ids = append(ids, name+":"+id)
+		}
+	}
+	return ids, errs
+}
+
 // Chat sends a non-streamed request to the provider named in the qualified model ID.
 func (p *Providers) Chat(ctx context.Context, id, system, prompt string, maxTokens int) (Answer, error) {
 	c, model, err := p.Resolve(id)
