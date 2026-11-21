@@ -71,6 +71,7 @@ type Engine struct {
 	providers *Providers
 	runner    *Runner
 	store     *Store
+	mu        sync.RWMutex
 	judge     string
 	backups   []string
 	tasks     []Task
@@ -81,8 +82,20 @@ func NewEngine(p *Providers, r *Runner, s *Store, judge string, backups []string
 	return &Engine{providers: p, runner: r, store: s, judge: judge, backups: backups, tasks: tasks}
 }
 
-// Judge is the configured judge, whose answers are the reference and the baseline.
-func (e *Engine) Judge() string { return e.judge }
+// Judge returns the configured judge, whose answers are the reference and the baseline.
+// It can change at runtime from the page.
+func (e *Engine) Judge() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.judge
+}
+
+// SetJudge switches the judge; the reference cache is keyed by judge, so answers are rewritten on the next run.
+func (e *Engine) SetJudge(judge string) {
+	e.mu.Lock()
+	e.judge = judge
+	e.mu.Unlock()
+}
 
 // RunTasks returns the tasks a run can grade: all selected tasks, or only the machine-checked ones (hidden
 // tests or mutation tests) when no model can judge.
@@ -146,12 +159,13 @@ func (e *Engine) Run(ctx context.Context, g Grading, models, taskIDs []string, w
 		rep   int
 	}
 	var cells []cell
+	judge := e.Judge()
 	for _, t := range ready {
 		ref := byTask[t.ID]
 		for _, m := range models {
 			n := max(repeats, 1)
-			if m == e.judge {
-				if ref == nil || ref.Model != e.judge {
+			if m == judge {
+				if ref == nil || ref.Model != judge {
 					continue
 				}
 				n = 1
@@ -202,10 +216,11 @@ func (e *Engine) SelectTasks(ids []string) []Task {
 // reference returns the configured judge's cached answer to a task. Without one, the judge writes it; a backup
 // judge writes a reference that is used for this run only; a tests-only run goes without (nil, nil).
 func (e *Engine) reference(ctx context.Context, t Task, g Grading) (*Reference, error) {
-	sum := sha256.Sum256([]byte(e.judge + t.FullPrompt()))
+	judge := e.Judge()
+	sum := sha256.Sum256([]byte(judge + t.FullPrompt()))
 	hash := hex.EncodeToString(sum[:8])
 	if ref, err := e.store.Reference(ctx, t.ID); err == nil && ref.Hash == hash {
-		ref.Model = e.judge
+		ref.Model = judge
 		return ref, nil
 	}
 	if g.Mode == GradeTests {
@@ -216,7 +231,7 @@ func (e *Engine) reference(ctx context.Context, t Task, g Grading) (*Reference, 
 		return nil, err
 	}
 	ref := &Reference{TaskID: t.ID, Hash: hash, Content: a.Content, Secs: a.Secs, Tokens: a.Tokens, Model: g.Judge}
-	if g.Judge != e.judge {
+	if g.Judge != judge {
 		return ref, nil
 	}
 	if err := e.store.SaveReference(ctx, ref); err != nil {

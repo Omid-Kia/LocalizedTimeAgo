@@ -285,7 +285,6 @@ func (AgentState) TableName() string { return "llmbench_agent_state" }
 // Agent runs scheduled health checks and benchmarks and keeps 9router combos filled with the best models.
 type Agent struct {
 	cfg       AgentConfig
-	judge     string
 	providers *Providers
 	engine    *Engine
 	store     *Store
@@ -298,8 +297,8 @@ type Agent struct {
 }
 
 // NewAgent wires the agent; admin may be nil when the provider is not a 9router.
-func NewAgent(cfg AgentConfig, judge string, p *Providers, e *Engine, s *Store, db *gorm.DB, admin *RouterAdmin) *Agent {
-	return &Agent{cfg: cfg, judge: judge, providers: p, engine: e, store: s, db: db, admin: admin}
+func NewAgent(cfg AgentConfig, p *Providers, e *Engine, s *Store, db *gorm.DB, admin *RouterAdmin) *Agent {
+	return &Agent{cfg: cfg, providers: p, engine: e, store: s, db: db, admin: admin}
 }
 
 // Start runs the scheduler until ctx is done.
@@ -477,12 +476,19 @@ func (a *Agent) health(ctx context.Context) error {
 		return errors.New("cancelled")
 	}
 	a.save(ctx, "health", HealthReport{At: time.Now(), Results: results})
-	return a.reconcile(ctx, "health check")
+	// Combos are reconciled on a best-effort basis: a gateway hiccup must not stop the benchmark that follows.
+	if err := a.reconcile(ctx, "health check"); err != nil {
+		logrus.WithError(err).Warn("llmbench agent: reconcile after health check")
+	}
+	return nil
 }
 
 func (a *Agent) benchmark(ctx context.Context) error {
 	if err := a.health(ctx); err != nil {
-		return fmt.Errorf("health check before benchmark: %w", err)
+		// Models being down is a normal state and is recorded in the report instead of failing here. Only
+		// infrastructure trouble reaches this point: carry on with the newest report and let the model list
+		// below decide whether there is anything to benchmark.
+		logrus.WithError(err).Warn("llmbench agent: health check before benchmark")
 	}
 	if !a.engine.TryLock() {
 		return errors.New("a quality run is already in progress")
@@ -505,7 +511,7 @@ func (a *Agent) benchmark(ctx context.Context) error {
 		return errors.New("cancelled")
 	}
 	models = slices.DeleteFunc(models, func(m string) bool { return m == g.Judge })
-	models = append(models, a.judge)
+	models = append(models, a.engine.Judge())
 	tasks := a.engine.RunTasks(a.cfg.Tasks, g)
 	if len(tasks) == 0 {
 		return fmt.Errorf("no model can judge (%s) and none of the agent's tasks has hidden tests", g.Reason)
@@ -584,9 +590,10 @@ func (a *Agent) benchmark(ctx context.Context) error {
 }
 
 func (a *Agent) rank(results []QualityResult, need int, cfg ScoringConfig) []ModelScore {
+	judge := a.engine.Judge()
 	var scores []ModelScore
-	for _, sc := range ScoreModels(results, a.judge, cfg) {
-		if sc.Model != a.judge && sc.Tasks >= need {
+	for _, sc := range ScoreModels(results, judge, cfg) {
+		if sc.Model != judge && sc.Tasks >= need {
 			scores = append(scores, sc)
 		}
 	}
@@ -763,7 +770,11 @@ func (a *Agent) reconcileCombo(ctx context.Context, spec ComboSpec, r Ranking, h
 	}
 	effective := a.HealthAdjust(spec, lineup, r, h)
 	if len(effective) == 0 {
-		return errors.New("no healthy model for this combo, left unchanged")
+		// Every member is down: keep the combo as it is and retry on the next health check. This is an outage,
+		// not a failure of the job running the check.
+		a.record(ctx, Change{Proposal: Proposal{Combo: spec.Name, At: time.Now(), Reason: "health: no healthy model, left unchanged",
+			From: current.Models}, By: "agent"})
+		return nil
 	}
 	if slices.Equal(effective, current.Models) {
 		return nil
@@ -991,7 +1002,7 @@ func (a *Agent) Status(ctx context.Context) map[string]any {
 		}
 	}
 	return map[string]any{
-		"enabled": true, "config": a.cfg, "mode": a.Mode(ctx), "judge": a.judge,
+		"enabled": true, "config": a.cfg, "mode": a.Mode(ctx), "judge": a.engine.Judge(),
 		"schedule":      fmt.Sprintf("every %s at %02d:%02d", a.cfg.BenchDay, a.cfg.BenchHour, a.cfg.BenchMinute),
 		"healthEvery":   shortDuration(a.cfg.HealthEvery),
 		"passwordSet":   a.admin.Configured(),

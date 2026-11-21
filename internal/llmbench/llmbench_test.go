@@ -221,7 +221,8 @@ func TestAuth(t *testing.T) {
 	require.NoError(t, err)
 	probed := make(chan struct{})
 	close(probed)
-	h := &Handler{cfg: Config{AccessToken: "0123456789abcdef", Judge: "snapp:j"}, tasks: tasks, runner: &Runner{probed: probed}}
+	h := &Handler{cfg: Config{AccessToken: "0123456789abcdef", Judge: "snapp:j"}, tasks: tasks, runner: &Runner{probed: probed},
+		engine: NewEngine(nil, nil, nil, "snapp:j", nil, tasks)}
 	e := echo.New()
 	h.Register(e)
 

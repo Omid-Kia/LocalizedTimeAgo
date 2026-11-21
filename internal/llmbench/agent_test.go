@@ -58,6 +58,23 @@ func TestScoreModels(t *testing.T) {
 	require.Equal(t, 77, byModel["ref"].Overall)
 }
 
+func TestScoreModelsWithoutReference(t *testing.T) {
+	s := func(v float64) *float64 { return &v }
+	results := []QualityResult{
+		{Model: "a", Task: "t", OK: true, Score: s(8)},
+		{Model: "b", Task: "t", OK: true, Score: s(4)},
+	}
+	out := ScoreModels(results, "down-judge", DefaultScoring())
+	by := map[string]ModelScore{out[0].Model: out[0], out[1].Model: out[1]}
+	require.InDelta(t, 100, *by["a"].PctOfRef, 1e-9, "best model present stands in as the baseline")
+	require.InDelta(t, 50, *by["b"].PctOfRef, 1e-9)
+	require.InDelta(t, 100, by["a"].Parts.Quality, 1e-9)
+
+	one := ScoreModels(results[:1], "down-judge", DefaultScoring())
+	require.Nil(t, one[0].PctOfRef, "a lone model has nothing to compare against")
+	require.InDelta(t, 80, one[0].Parts.Quality, 1e-9, "quality keeps the raw 0-10 scale")
+}
+
 func TestScoringConfig(t *testing.T) {
 	d := DefaultScoring()
 	require.NoError(t, d.Validate())

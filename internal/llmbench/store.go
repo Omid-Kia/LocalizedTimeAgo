@@ -326,6 +326,33 @@ func (s *Store) SaveScoring(ctx context.Context, c ScoringConfig) error {
 	return nil
 }
 
+// Judge returns the saved judge model, or fallback when none is saved.
+func (s *Store) Judge(ctx context.Context, fallback string) string {
+	var rows []AgentState
+	if err := s.db.WithContext(ctx).Where("key = ?", "judge").Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
+		return fallback
+	}
+	var j string
+	if json.Unmarshal([]byte(rows[0].Value), &j) != nil || j == "" {
+		return fallback
+	}
+	return j
+}
+
+// SaveJudge stores the judge model whose answers are the reference and the baseline.
+func (s *Store) SaveJudge(ctx context.Context, judge string) error {
+	b, err := json.Marshal(judge)
+	if err != nil {
+		return fmt.Errorf("encode judge: %w", err)
+	}
+	err = s.db.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).
+		Create(&AgentState{Key: "judge", Value: string(b), UpdatedAt: time.Now()}).Error
+	if err != nil {
+		return fmt.Errorf("save judge: %w", err)
+	}
+	return nil
+}
+
 // Reference returns the cached reference answer for a task.
 func (s *Store) Reference(ctx context.Context, taskID string) (*Reference, error) {
 	var refs []Reference

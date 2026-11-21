@@ -103,7 +103,8 @@ type ModelScore struct {
 
 // ScoreModels aggregates results per model and computes the overall score, best first.
 // Task scores are averaged over repeats before averaging over tasks, so repeats never bias quality.
-// Quality is relative to the reference model when it is in the results.
+// Quality is relative to the reference model; when it is missing from the results (it is down or was not run),
+// the best model present stands in as the baseline, so quality stays on the same comparable scale.
 func ScoreModels(results []QualityResult, reference string, cfg ScoringConfig) []ModelScore {
 	type acc struct {
 		attempts, fails int
@@ -172,6 +173,15 @@ func ScoreModels(results []QualityResult, reference string, cfg ScoringConfig) [
 	for _, ms := range out {
 		if ms.Model == reference && ms.Avg != nil && *ms.Avg > 0 {
 			refAvg = ms.Avg
+		}
+	}
+	if refAvg == nil && len(out) > 1 {
+		// The reference model is not in this run: the best model present becomes the baseline. With a single
+		// model there is nothing to compare against, so quality keeps the raw 0–10 scale.
+		for i := range out {
+			if a := out[i].Avg; a != nil && *a > 0 && (refAvg == nil || *a > *refAvg) {
+				refAvg = a
+			}
 		}
 	}
 	for i := range out {

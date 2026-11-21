@@ -29,14 +29,15 @@ type Grading struct {
 // answers, else hidden tests only. Backups are the models with the best quality part in the agent's latest
 // ranking, followed by LLMBENCH_BACKUP_JUDGES; models in exclude are never picked.
 func (e *Engine) ChooseGrading(ctx context.Context, exclude ...string) Grading {
-	_, down := CheckModels(ctx, e.providers, []string{e.judge}, nil)
+	judge := e.Judge()
+	_, down := CheckModels(ctx, e.providers, []string{judge}, nil)
 	if len(down) == 0 {
-		return Grading{Mode: GradeJudge, Judge: e.judge}
+		return Grading{Mode: GradeJudge, Judge: judge}
 	}
-	reason := e.judge + " is unavailable: " + down[0].Err
+	reason := judge + " is unavailable: " + down[0].Err
 	var try []string
 	for _, c := range e.backupCandidates(ctx) {
-		if c != e.judge && !slices.Contains(exclude, c) && len(try) < maxBackupTries {
+		if c != judge && !slices.Contains(exclude, c) && len(try) < maxBackupTries {
 			try = append(try, c)
 		}
 	}

@@ -64,13 +64,14 @@ func New(ctx context.Context, cfg Config, db *gorm.DB) (*Handler, error) {
 	if err := store.MarkInterrupted(ctx); err != nil {
 		logrus.WithError(err).Warn("llmbench: could not mark interrupted runs")
 	}
+	judge := store.Judge(ctx, cfg.Judge)
 	runner := NewRunner(ctx, cfg.GoBin, cfg.WorkDir, testParallel)
 	if cfg.AuthOff {
 		logrus.Warn("llmbench: access token disabled (LLMBENCH_AUTH=off); anyone who can reach /bench can start runs")
 	}
 	h := &Handler{
 		cfg: cfg, providers: providers, store: store, tasks: tasks, runner: runner, cancels: map[string]context.CancelFunc{},
-		engine: NewEngine(providers, runner, store, cfg.Judge, cfg.BackupJudges, tasks),
+		engine: NewEngine(providers, runner, store, judge, cfg.BackupJudges, tasks),
 	}
 	h.startAgent(ctx, db)
 	return h, nil
@@ -97,7 +98,7 @@ func (h *Handler) startAgent(ctx context.Context, db *gorm.DB) {
 		logrus.Error("llmbench agent disabled: " + h.agentErr)
 		return
 	}
-	h.agent = NewAgent(ac, h.cfg.Judge, h.providers, h.engine, h.store, db, admin)
+	h.agent = NewAgent(ac, h.providers, h.engine, h.store, db, admin)
 	h.agent.Start(ctx)
 	names := make([]string, 0, len(ac.Combos))
 	for _, c := range ac.Combos {
@@ -119,6 +120,7 @@ func (h *Handler) Register(e *echo.Echo) {
 	g.POST("/agent/cancel", h.agentCancel)
 	g.GET("/speed/latest", h.speedLatest)
 	g.GET("/quality/tasks", h.qualityTasks)
+	g.PUT("/judge", h.judgePut)
 	g.GET("/quality/history", h.history(RunQuality))
 	g.GET("/quality/history/:id", h.runData(RunQuality))
 	g.GET("/quality/run", h.qualityRun)
@@ -329,7 +331,48 @@ func (h *Handler) speedLatest(c echo.Context) error {
 }
 
 func (h *Handler) qualityTasks(c echo.Context) error {
-	return c.JSON(http.StatusOK, map[string]any{"judge": h.cfg.Judge, "race": h.runner.Race(), "tasks": h.tasks})
+	return c.JSON(http.StatusOK, map[string]any{"judge": h.engine.Judge(), "race": h.runner.Race(), "tasks": h.tasks})
+}
+
+// judgePut switches the judge model. Its answers are the reference and the baseline, so it is checked against
+// the provider's model list first: a typo would otherwise silently fall back to a backup judge on every run.
+func (h *Handler) judgePut(c echo.Context) error {
+	var body struct {
+		Judge string `json:"judge"`
+	}
+	if err := c.Bind(&body); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid body"})
+	}
+	judge := strings.TrimSpace(body.Judge)
+	name, model, ok := strings.Cut(judge, ":")
+	if !ok || model == "" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "judge must be <provider>:<model>"})
+	}
+	client, ok := h.providers.Client(name)
+	if !ok {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "unknown provider " + name})
+	}
+	for _, p := range h.cfg.Providers {
+		if p.Name == name && p.APIKey == "" {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "provider " + name + " has no API key"})
+		}
+	}
+	ctx, cancel := context.WithTimeout(c.Request().Context(), modelsTimeout)
+	defer cancel()
+	infos, err := client.ListModelInfo(ctx)
+	if err != nil {
+		return c.JSON(http.StatusBadGateway, map[string]string{"error": err.Error()})
+	}
+	for _, m := range infos {
+		if m.ID == model {
+			if err := h.store.SaveJudge(context.WithoutCancel(ctx), judge); err != nil {
+				return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			}
+			h.engine.SetJudge(judge)
+			return c.JSON(http.StatusOK, map[string]string{"judge": judge})
+		}
+	}
+	return c.JSON(http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("%s does not offer model %q", name, model)})
 }
 
 func (h *Handler) speedRun(c echo.Context) error {

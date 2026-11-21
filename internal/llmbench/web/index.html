@@ -217,7 +217,8 @@ td.ck, th.ck { width: 28px; text-align: center !important; }
           <button id="tAll" style="margin-left:auto">All</button><button id="tNone">None</button></div>
         <div class="list" id="tasks" style="max-height:26vh;margin-top:4px"></div>
       </div>
-      <label class="check"><input type="checkbox" id="baseline" checked> Include Opus as baseline (reuses its reference answers)</label>
+      <label class="f">Judge<select id="qjudge" title="Grades every answer; its own answer is the reference and the baseline"></select></label>
+      <label class="check"><input type="checkbox" id="baseline" checked> Include the judge as baseline (reuses its reference answers)</label>
       <div class="row3" style="grid-template-columns:1fr 1fr">
         <label class="f">Parallel requests<input type="number" id="qworkers" value="6" min="1" max="24"></label>
         <label class="f">Repeats per task<input type="number" id="qrepeats" value="1" min="1" max="5" title="Run each task several times to measure consistency"></label>
@@ -242,7 +243,7 @@ td.ck, th.ck { width: 28px; text-align: center !important; }
       </label>
       <button class="btn ghost" id="agHealth">Run health check now</button>
       <button class="btn ghost" id="agBench">Run benchmark now</button>
-      <div class="note">A benchmark grades every healthy chat model on the agent's task set, ≈ one model call plus one Opus judge call per model per task. It normally runs on the weekly schedule.</div>
+      <div class="note">A benchmark grades every healthy chat model on the agent's task set, ≈ one model call plus one judge call per model per task. It normally runs on the weekly schedule.</div>
     </div>
   </aside>
 
@@ -281,13 +282,13 @@ td.ck, th.ck { width: 28px; text-align: center !important; }
   <main id="qualityView" class="hidden">
     <div>
       <div class="progress"><div id="qprog"></div></div>
-      <div class="status"><span id="qstat">Pick models and tasks, then run. Opus 5.5 writes reference answers and judges every answer.</span><span id="qelapsed"></span></div>
+      <div class="status"><span id="qstat">Pick models and tasks, then run. The judge writes reference answers and grades every answer.</span><span id="qelapsed"></span></div>
       <details class="skipped hidden" id="qskip"></details>
       <div class="skipped hidden" id="qgrade"></div>
     </div>
     <div class="tiles">
       <div class="tile"><div class="k">Best overall score</div><div class="v" id="qBest">–</div><div class="s" id="qBestS">&nbsp;</div></div>
-      <div class="tile"><div class="k">Opus baseline</div><div class="v" id="qRef">–</div><div class="s" id="qRefS">&nbsp;</div></div>
+      <div class="tile"><div class="k">Baseline</div><div class="v" id="qRef">–</div><div class="s" id="qRefS">&nbsp;</div></div>
       <div class="tile"><div class="k">Hidden tests passed</div><div class="v" id="qTests">–</div><div class="s" id="qTestsS">&nbsp;</div></div>
       <div class="tile"><div class="k">Answers graded</div><div class="v" id="qDone">–</div><div class="s" id="qDoneS">&nbsp;</div></div>
     </div>
@@ -301,9 +302,9 @@ td.ck, th.ck { width: 28px; text-align: center !important; }
     </div>
     <div class="card">
       <div class="chead">
-        <div><h2 id="qChartTitle">Quality score</h2><div class="sub" id="qChartSub">Average over tasks, as % of Opus 5.5's own score. Dashed line = Opus.</div></div>
+        <div><h2 id="qChartTitle">Quality score</h2><div class="sub" id="qChartSub">Average over tasks, as % of the baseline's own score. Dashed line = baseline.</div></div>
         <div class="seg" id="qmetric">
-          <button data-m="pct" class="on">% of Opus</button><button data-m="raw">Score 0–10</button><button data-m="tests">Tests passed</button>
+          <button data-m="pct" class="on">% of baseline</button><button data-m="raw">Score 0–10</button><button data-m="tests">Tests passed</button>
         </div>
       </div>
       <div class="bars" id="qbars"></div>
@@ -372,7 +373,7 @@ td.ck, th.ck { width: 28px; text-align: center !important; }
       </div>
     </div>
     <div class="card">
-      <div class="chead"><div><h2>Ranking</h2><div class="sub" id="agRankSub">From the last scheduled benchmark. Opus is the judge, so it is not ranked; combos with pinning put it first while healthy.</div></div>
+      <div class="chead"><div><h2>Ranking</h2><div class="sub" id="agRankSub">From the last scheduled benchmark. The judge is the baseline, so it is not ranked; combos with pinning put it first while healthy.</div></div>
         <button class="btn small ghost hidden" id="agOpenRun">Open run</button></div>
       <div style="overflow-x:auto"><table class="board" id="agRank"></table></div>
       <div class="empty" id="agRankEmpty">No benchmark yet. It runs on the schedule, or use “Run benchmark now”.</div>
@@ -474,7 +475,7 @@ function updateSel() {
   const m = [...S.selected].filter((x) => x !== S.qa.judge).length + ($("#baseline").checked ? 1 : 0), t = S.qa.selTasks.size;
   const cand = [...S.selected].filter((x) => x !== S.qa.judge).length, rep = Math.min(Math.max(+$("#qrepeats").value || 1, 1), 5);
   const graded = cand * t * rep + (m - cand) * t;
-  $("#qcost").textContent = t ? `${graded} answers to grade · ≈${cand * t * rep} candidate calls + ${graded} Opus judge calls (+ up to ${t} Opus reference calls, cached after the first run)` : "Pick at least one task.";
+  $("#qcost").textContent = t ? `${graded} answers to grade · ≈${cand * t * rep} candidate calls + ${graded} judge calls (+ up to ${t} reference calls, cached after the first run)` : "Pick at least one task.";
 }
 function tip(e, html) {
   const t = $("#tip"); t.innerHTML = html; t.style.display = "block";
@@ -596,13 +597,15 @@ function startSpeed() {
 }
 // shortErr trims a provider error to its useful part, e.g. the upstream message inside nested JSON.
 const shortErr = (e) => { const t = String(e || ""), m = [...t.matchAll(/"message\\?":\\?"([^"\\]+)/g)].pop(); return (m ? m[1] : t).slice(0, 160); };
+// isRef reports whether a model is the run's baseline: the judge, or the best model standing in for it.
+const isRef = (m) => m === (S.qa.base || S.qa.judge);
 // gradingNote explains a run that was not graded by the configured judge.
 function gradingNote(g) {
   if (!g || !g.mode || g.mode === "judge") return "";
   const code = String(g.reason || "").match(/\d{3} · [a-z_]+/), who = String(g.reason || "").split(" is unavailable")[0];
   const why = code ? `${who} is unavailable (${code[0]})` : shortErr(g.reason);
   return g.mode === "backup"
-    ? `⚠ Graded by backup judge <b>${esc(g.judge)}</b> because ${esc(why)}. It is left out of this run's ranking, and cached Opus answers still serve as the reference and baseline where available. Scores are not directly comparable with Opus-graded runs.`
+    ? `⚠ Graded by backup judge <b>${esc(g.judge)}</b> because ${esc(why)}. It is left out of this run's ranking, and cached reference answers still serve as the reference and baseline where available. Scores are not directly comparable with judge-graded runs.`
     : `⚠ Graded by hidden tests only (code and test-writing tasks): ${esc(why)}. Judge-only tasks were skipped.`;
 }
 function renderGrading(el, g) { S.qa.grading = g; const h = gradingNote(g); el.classList.toggle("hidden", !h); el.innerHTML = h; el.title = g?.reason || ""; }
@@ -631,7 +634,7 @@ const bin = (s) => s == null ? 0 : s < 2 ? 1 : s < 4 ? 2 : s < 6 ? 3 : s < 8 ? 4
 function taskImpact() {
   const per = {};
   for (const r of S.qa.results) {
-    if (r.model === S.qa.judge || !r.ok || r.score == null) continue;
+    if (isRef(r.model) || !r.ok || r.score == null) continue;
     ((per[r.task] ||= {})[r.model] ||= []).push(r.score);
   }
   const out = {};
@@ -699,7 +702,10 @@ function aggregate(results = S.qa.results, c = SCORE) {
       sd: sds.length ? mean(sds) : null, success: a.attempts ? (a.attempts - a.fails) / a.attempts : 0,
       tokAvg: mean(a.tokens), secMed: median(a.secs), tests: a.tt ? a.tp / a.tt : null, javg: a.jn ? a.js / a.jn : null };
   });
-  const ref = all.find((a) => a.model === S.qa.judge && a.avg != null);
+  const ref = all.find((a) => a.model === S.qa.judge && a.avg != null) ||
+    (all.filter((a) => a.avg > 0).length > 1 ? all.reduce((b, a) => (a.avg != null && (b == null || a.avg > b.avg) ? a : b), null) : null);
+  // base is the model quality is scored against: the judge, or the best model present when the judge is down.
+  S.qa.base = ref ? ref.model : S.qa.judge;
   for (const a of all) {
     a.pct = ref && ref.avg > 0 && a.avg != null ? (a.avg / ref.avg) * 100 : null;
     const consistency = a.sd == null ? 1 : Math.max(0, 1 - a.sd / c.spread);
@@ -720,7 +726,7 @@ function renderBoard(all) {
   const f = (v) => v == null ? "–" : Math.round(v);
   $("#boardEmpty").style.display = list.length ? "none" : "block";
   $("#board").innerHTML = !list.length ? "" : `<thead><tr><th class="ck"></th><th>#</th><th class="bm">Model</th><th>Overall</th><th>Quality</th><th>Reliability</th><th>Speed</th><th>Token use</th><th>Tokens/answer</th><th>Time/answer</th><th>API errors</th><th>Spread</th></tr></thead><tbody>` +
-    list.map((a, i) => `<tr class="${a.model === qa.judge ? "ref" : ""}" data-i="${i}"><td class="ck">${castBox("quality", a.model)}</td><td>${i + 1}</td><td class="bm" title="${esc(a.model)}">${esc(a.model)}${a.model === qa.judge ? " ★" : ""}</td>
+    list.map((a, i) => `<tr class="${isRef(a.model) ? "ref" : ""}" data-i="${i}"><td class="ck">${castBox("quality", a.model)}</td><td>${i + 1}</td><td class="bm" title="${esc(a.model)}">${esc(a.model)}${isRef(a.model) ? " ★" : ""}</td>
       <td class="ov">${a.overall == null ? `<span class="pill" title="Every answer failed with an API error, so there is nothing to score.">no answers</span>` : `<span class="ovbar"><span style="width:${a.overall}%"></span></span><b>${a.overall}</b>`}</td>
       <td>${f(a.parts.q)}</td><td>${f(a.parts.r)}</td><td>${f(a.parts.s)}</td><td>${f(a.parts.t)}</td>
       <td>${a.tokAvg == null ? "–" : Math.round(a.tokAvg)}</td><td>${a.secMed == null ? "–" : a.secMed.toFixed(1) + "s"}</td>
@@ -728,7 +734,7 @@ function renderBoard(all) {
   $("#board").querySelectorAll("tbody tr").forEach((tr) => {
     const a = list[tr.dataset.i];
     tr.onmousemove = (e) => tip(e, `<b>${esc(a.model)}</b>` + row("Overall", a.overall ?? "–") +
-      row("Quality", (a.pct != null ? a.pct.toFixed(0) + "% of Opus · " : "") + (a.avg != null ? a.avg.toFixed(2) + "/10" : "–")) +
+      row("Quality", (a.pct != null ? a.pct.toFixed(0) + "% of baseline · " : "") + (a.avg != null ? a.avg.toFixed(2) + "/10" : "–")) +
       row("Answers OK", `${a.attempts - a.fails}/${a.attempts}`) + (a.sd != null ? row("Score spread", "±" + a.sd.toFixed(2)) : "") +
       row("Median time", a.secMed == null ? "–" : a.secMed.toFixed(1) + "s") + row("Avg tokens", a.tokAvg == null ? "–" : Math.round(a.tokAvg)) +
       (a.tests != null ? row("Hidden tests", `${a.tp}/${a.tt}`) : ""));
@@ -739,24 +745,25 @@ function renderBoard(all) {
 function renderQuality() {
   const qa = S.qa, { rows, all, ref } = aggregate();
   const set = (id, v, s) => { $(id).textContent = v; $(id + "S").textContent = s || " "; };
-  const best = all.filter((r) => r.model !== qa.judge && r.overall != null).sort((a, b) => b.overall - a.overall)[0];
-  set("#qBest", best ? String(best.overall) : "–", best ? `${best.model}` + (best.pct != null ? ` · quality ${best.pct.toFixed(0)}% of Opus` : "") : "");
-  set("#qRef", ref ? ref.avg.toFixed(2) : "–", ref ? (qa.grading?.mode === "backup" ? `Opus 5.5 score /10 (judged by ${qa.grading.judge.split("/").pop()})` : qa.grading?.mode === "tests" ? "Opus 5.5 score /10 (hidden tests)" : "Opus 5.5 score /10 (self-judged)") : "baseline not included");
+  const best = all.filter((r) => !isRef(r.model) && r.overall != null).sort((a, b) => b.overall - a.overall)[0];
+  set("#qBest", best ? String(best.overall) : "–", best ? `${best.model}` + (best.pct != null ? ` · quality ${best.pct.toFixed(0)}% of baseline` : "") : "");
+  const base = ref ? (isRef(ref.model) && ref.model !== qa.judge ? `${ref.model} (stand-in)` : ref.model) : "";
+  set("#qRef", ref ? ref.avg.toFixed(2) : "–", ref ? (qa.grading?.mode === "backup" ? `${base} score /10 (judged by ${qa.grading.judge.split("/").pop()})` : qa.grading?.mode === "tests" ? `${base} score /10 (hidden tests)` : `${base} score /10 (self-judged)`) : "baseline not included");
   const tp = rows.reduce((s, r) => s + r.tp, 0), tt = rows.reduce((s, r) => s + r.tt, 0);
   set("#qTests", tt ? Math.round((tp / tt) * 100) + "%" : "–", tt ? `${tp} of ${tt} hidden tests, all models` : "");
   const fails = qa.results.filter((r) => !r.ok).length;
   set("#qDone", qa.results.length ? `${qa.results.length}${qa.total ? "/" + qa.total : ""}` : "–", fails ? `${fails} failed on API errors (not counted in averages)` : "");
 
   const M = qa.metric === "pct" && !ref ? "raw" : qa.metric;
-  const titles = { pct: ["Quality score", "Average over tasks, as % of Opus 5.5's own score. Dashed line = Opus."],
+  const titles = { pct: ["Quality score", "Average over tasks, as % of the baseline's own score (the judge, or the best model when the judge is down). Dashed line = baseline."],
     raw: ["Quality score", "Average 0–10 over tasks (code tasks: 60% hidden tests + 40% judge)."],
     tests: ["Hidden tests passed", "Share of hidden Go tests passed across code tasks. Objective, no judge involved."] };
   $("#qChartTitle").textContent = titles[M][0]; $("#qChartSub").textContent = titles[M][1];
   const val = (r) => M === "pct" ? r.pct : M === "raw" ? r.avg : r.tests != null ? r.tests * 100 : null;
-  const brs = rows.filter((r) => val(r) != null).map((r) => ({ label: r.model === qa.judge ? r.model + " (reference)" : r.model, v: val(r), r, ref: r.model === qa.judge })).sort((a, b) => b.v - a.v);
+  const brs = rows.filter((r) => val(r) != null).map((r) => ({ label: isRef(r.model) ? r.model + " (reference)" : r.model, v: val(r), r, ref: isRef(r.model) })).sort((a, b) => b.v - a.v);
   const refVal = M === "pct" && ref ? 100 : M === "raw" && ref ? ref.avg : M === "tests" && ref?.tests != null ? ref.tests * 100 : null;
   drawBars($("#qbars"), $("#qbarsEmpty"), brs, (v) => M === "raw" ? v.toFixed(2) : v.toFixed(0) + "%", ({ r }) =>
-    `<b>${esc(r.model)}</b>` + row("Score", r.avg.toFixed(2) + " / 10") + (r.pct != null ? row("vs Opus", r.pct.toFixed(0) + "%") : "") +
+    `<b>${esc(r.model)}</b>` + row("Score", r.avg.toFixed(2) + " / 10") + (r.pct != null ? row("vs baseline", r.pct.toFixed(0) + "%") : "") +
     (r.tests != null ? row("Hidden tests", `${r.tp}/${r.tt}`) : "") + (r.javg != null ? row("Judge avg", r.javg.toFixed(2)) : "") +
     row("Tasks graded", r.n) + (r.fails ? row("Not graded (API error)", r.fails) : ""), refVal);
   renderBoard(all);
@@ -783,8 +790,8 @@ function renderScatter(rows) {
   g += `<text x="${(W + pad.l) / 2}" y="${H - 4}" text-anchor="middle">${XM.lbl}</text>`;
   const top = new Set([...pts].sort((a, b) => b.y - a.y).slice(0, 5).map((p) => p.r.model));
   pts.forEach((p, i) => {
-    g += `<circle class="pt${p.r.model === qa.judge ? " ref" : ""}" data-i="${i}" cx="${X(p.x)}" cy="${Y(p.y)}" r="6"/>`;
-    if (top.has(p.r.model) || p.r.model === qa.judge) {
+    g += `<circle class="pt${isRef(p.r.model) ? " ref" : ""}" data-i="${i}" cx="${X(p.x)}" cy="${Y(p.y)}" r="6"/>`;
+    if (top.has(p.r.model) || isRef(p.r.model)) {
       const name = p.r.model.split("/").pop(), right = X(p.x) > W - 140;
       g += `<text x="${X(p.x) + (right ? -10 : 10)}" y="${Y(p.y) + 4}" text-anchor="${right ? "end" : "start"}" style="fill:var(--ink)">${esc(name)}</text>`;
     }
@@ -793,7 +800,7 @@ function renderScatter(rows) {
   el.querySelectorAll(".pt").forEach((c) => {
     const p = pts[c.dataset.i];
     const sp = qa.speed[p.r.model];
-    c.onmousemove = (e) => tip(e, `<b>${esc(p.r.model)}</b>` + row("Overall", p.r.overall ?? "–") + row("Quality", p.r.pct != null ? p.r.pct.toFixed(0) + "% of Opus" : p.r.avg.toFixed(2) + "/10") +
+    c.onmousemove = (e) => tip(e, `<b>${esc(p.r.model)}</b>` + row("Overall", p.r.overall ?? "–") + row("Quality", p.r.pct != null ? p.r.pct.toFixed(0) + "% of baseline" : p.r.avg.toFixed(2) + "/10") +
       (sp ? row("Tokens/s", sp.tps.toFixed(1)) + row("First token", sp.ttft.toFixed(2) + "s") : "") +
       row("Tokens/answer", p.r.tokAvg == null ? "–" : Math.round(p.r.tokAvg)) + row("Time/answer", p.r.secMed == null ? "–" : p.r.secMed.toFixed(1) + "s"));
     c.onmouseleave = hideTip;
@@ -807,7 +814,7 @@ function renderHeat(rows) {
   if (!ms.length) { $("#heat").innerHTML = `<tr><td class="empty" style="width:auto;cursor:default">No results yet.</td></tr>`; $("#heatLegend").innerHTML = ""; return; }
   let h = `<tr><th class="mh"></th>${tasks.map((t) => `<th data-t="${t.id}" title="${esc(t.title)}">${t.id.slice(0, 2)}</th>`).join("")}<th>avg</th></tr>`;
   ms.forEach((m) => {
-    h += `<tr><th class="mh" title="${esc(m.model)}">${esc(m.model === qa.judge ? m.model + " ★" : m.model)}</th>`;
+    h += `<tr><th class="mh" title="${esc(m.model)}">${esc(isRef(m.model) ? m.model + " ★" : m.model)}</th>`;
     tasks.forEach((t) => {
       const l = cell[m.model + "|" + t.id], key = m.model + "|" + t.id, sel = qa.sel === key ? " sel" : "";
       if (!l) { h += `<td class="na${sel}" title="pending">·</td>`; return; }
@@ -863,14 +870,14 @@ function startQuality() {
   const tick = setInterval(() => { $("#qelapsed").textContent = fmtDur(Date.now() - qa.t0) + (qa.evalT0 ? eta(qa.evalT0, qa.results.length, qa.total) : ""); }, 500);
   $("#qcancel").classList.remove("hidden"); $("#qcancel").disabled = false;
   $("#qstat").textContent = "Checking the models and the judge are available…"; $("#qprog").style.width = "1%"; renderSkipped($("#qskip"), []); renderGrading($("#qgrade"), null);
-  es.addEventListener("grading", () => { $("#qstat").textContent = "Checking the judge (Opus) is available…"; });
+  es.addEventListener("grading", () => { $("#qstat").textContent = "Checking the judge is available…"; });
   es.addEventListener("checked", (e) => { const d = JSON.parse(e.data); $("#qstat").textContent = `Health check · ${d.done} of ${d.total} models (including the judge)`; $("#qprog").style.width = (d.done / d.total) * 2 + "%"; });
   es.addEventListener("start", (e) => { const d = JSON.parse(e.data); renderSkipped($("#qskip"), d.skipped); renderGrading($("#qgrade"), d.grading);
     if (d.tasks) { qa.runTasks = d.tasks.map((t) => qa.tasks.find((x) => x.id === t.id) || t); renderQuality(); }
     $("#qstat").textContent = d.grading?.mode === "tests" ? "Answering and running hidden tests…" : "Getting reference answers…"; });
   es.addEventListener("phase", (e) => { const d = JSON.parse(e.data);
     if (d.phase === "evaluate") { qa.total = d.total; qa.evalT0 = Date.now(); $("#qstat").textContent = `Answering and grading · 0 of ${d.total}`; }
-    else $("#qstat").textContent = `Getting Opus reference answers for ${d.total} tasks (cached after first run)…`; });
+    else $("#qstat").textContent = `Getting the judge's reference answers for ${d.total} tasks (cached after first run)…`; });
   es.addEventListener("warn", (e) => { $("#qstat").textContent = "⚠ " + JSON.parse(e.data).message; });
   es.addEventListener("result", (e) => { qa.results.push(JSON.parse(e.data));
     $("#qprog").style.width = (qa.results.length / Math.max(qa.total, 1)) * 100 + "%";
@@ -922,11 +929,11 @@ function howHTML(c) {
   const terms = PARTS.filter(([k]) => c.w[k]).map(([k]) => `${fmtN(c.w[k] / ws)}·ln ${k.toUpperCase()}`).join(" + ");
   return `<p>Overall is a <b>weighted geometric mean</b> of four parts, so one weak part pulls the total down hard: a fast model with wrong answers cannot score well.</p>
     <table><tr><th>Part</th><th>Weight</th><th>0–100 from</th></tr>
-    <tr><td>Quality</td><td>${sh("q")}</td><td>average task score as % of Opus 5.5's (capped at 100); without the baseline, average score × 10. Code tasks: ${tp}% hidden tests + ${100 - tp}% judge.</td></tr>
+    <tr><td>Quality</td><td>${sh("q")}</td><td>average task score as % of the baseline's (capped at 100); the baseline is the judge, or the best model of the run when the judge is down. A lone model scores average × 10. Code tasks: ${tp}% hidden tests + ${100 - tp}% judge.</td></tr>
     <tr><td>Reliability</td><td>${sh("r")}</td><td>share of answers without an API error × consistency. Consistency = 1 − (average spread of a task's scores across repeats ÷ ${fmtN(c.spread)}); needs repeats ≥ 2, otherwise 1.</td></tr>
     <tr><td>Speed</td><td>${sh("s")}</td><td><code>100 × ${fmtN(c.speedHalf)} / (${fmtN(c.speedHalf)} + median seconds per answer)</code>: 5s → ${sp(5)}, 20s → ${sp(20)}, 60s → ${sp(60)}.</td></tr>
     <tr><td>Token use</td><td>${sh("t")}</td><td><code>100 × ${fmtN(c.tokenHalf)} / (${fmtN(c.tokenHalf)} + average output tokens per answer)</code>: 250 → ${tk(250)}, 1,000 → ${tk(1000)}, 3,000 → ${tk(3000)}. Stands in for cost until per-model prices are known.</td></tr></table>
-    <p><code>overall = exp(${terms})</code>, rounded and clamped to 1–100. Speed and token use are absolute, so a model's score does not depend on which other models are in the run. Quality is relative to Opus in the same run. The agent ranks models graded on at least ${c.minTasks} task${c.minTasks === 1 ? "" : "s"}.</p>`;
+    <p><code>overall = exp(${terms})</code>, rounded and clamped to 1–100. Speed and token use are absolute, so a model's score does not depend on which other models are in the run. Quality is relative to the baseline in the same run. The agent ranks models graded on at least ${c.minTasks} task${c.minTasks === 1 ? "" : "s"}.</p>`;
 }
 function renderHow(el, c) { if (el) el.innerHTML = howHTML(c); }
 function scoringErrors(c) {
@@ -1067,7 +1074,7 @@ function renderAgent(a) {
     const lineup = c.lineup || [], waiting = lineup.filter((m) => !now.includes(m)), standIn = (m) => lineup.length && !lineup.includes(m);
     const li = (m, cls) => { const h = hmap[m], x = byModel[m], dot = h ? (h.ok ? "--good" : "--crit") : "--ink-3";
       return `<li class="${cls || ""}"><span class="dot" style="background:var(${dot})" title="${h ? (h.ok ? "healthy" : esc(h.err)) : "not checked"}"></span>${esc(m)}<span class="sc">${x ? rk.col(x) : m === a.config.pinned ? "pinned" : ""}</span></li>`; };
-    const how = (sp.rankBy === "speed" ? `fastest models with quality ≥ ${sp.minQuality} (% of Opus)` : sp.rankBy === "quality" ? "highest quality" : "best overall score") +
+    const how = (sp.rankBy === "speed" ? `fastest models with quality ≥ ${sp.minQuality} (% of baseline)` : sp.rankBy === "quality" ? "highest quality" : "best overall score") +
       (sp.match ? `, only models matching “${esc(sp.match)}”` : "");
     const sub = c.proposal ? `Proposal from ${fmtTime(c.proposal.at)} (${esc(c.proposal.reason)}) waiting for approval.`
       : c.missing ? "Not in 9router yet; it is created when a proposal is applied."
@@ -1089,9 +1096,9 @@ function renderAgent(a) {
   renderCustom(a, hmap, byModel);
   $("#agRankEmpty").style.display = ranked.length ? "none" : "block";
   $("#agRankSub").textContent = (a.ranking?.partial ? `Partial: built from the ${a.ranking.answers} answers graded before the benchmark stopped; models need 3+ graded tasks to be ranked. ` : "From the last benchmark. ") +
-    (a.ranking?.grading?.mode === "backup" ? `Opus was unavailable, so ${strip(a.ranking.grading.judge)} judged this benchmark and is not ranked in it. `
+    (a.ranking?.grading?.mode === "backup" ? `${strip(a.config?.judge || "The judge")} was unavailable, so ${strip(a.ranking.grading.judge)} judged this benchmark and is not ranked in it. `
       : a.ranking?.grading?.mode === "tests" ? "No model could judge, so this benchmark was scored by hidden tests only, on code and test-writing tasks. " : "") +
-    "Opus is the reference, so it is not ranked; combos with pinning put it first while healthy.";
+    "The judge is the reference, so it is not ranked; combos with pinning put it first while healthy.";
   $("#agBench").textContent = a.resumable ? "Resume benchmark" : "Run benchmark now";
   $("#agOpenRun").classList.toggle("hidden", !a.ranking?.runId);
   const inCombo = (m) => a.combos.filter((c) => (c.current || []).includes(m)).map((c) => c.spec.name), f = (v) => v == null ? "–" : Math.round(v);
@@ -1168,7 +1175,7 @@ $("#q").oninput = renderModels;
 $("#selVisible").onclick = () => { document.querySelectorAll("#models .m").forEach((l) => S.selected.add(l.title)); renderModels(); };
 $("#selNone").onclick = () => { S.selected.clear(); renderModels(); };
 $("#agHealth").onclick = () => agentAction(() => apiPost("/agent/run/health"));
-$("#agBench").onclick = () => agentAction(() => apiPost("/agent/run/benchmark"), "Benchmark every healthy chat model now? This makes roughly one model call plus one Opus judge call per model per task and can take an hour.");
+$("#agBench").onclick = () => agentAction(() => apiPost("/agent/run/benchmark"), "Benchmark every healthy chat model now? This makes roughly one model call plus one judge call per model per task and can take an hour.");
 $("#agCancel").onclick = () => { $("#agCancel").disabled = true; agentAction(() => apiPost("/agent/cancel"), "Cancel the running agent job? A cancelled benchmark keeps the previous ranking."); };
 $("#qcancel").onclick = () => { if (!confirm("Cancel this quality run? Answers graded so far are saved.")) return; $("#qcancel").disabled = true; apiPost("/quality/cancel").catch((e) => alert(e.message)); };
 $("#scancel").onclick = () => { $("#scancel").disabled = true; apiPost("/run/cancel").catch((e) => alert(e.message)); };
@@ -1192,12 +1199,24 @@ document.querySelectorAll("#tbl th[data-k]").forEach((th) => th.onclick = () => 
   const sp = S.sp; if (sp.sortK === th.dataset.k) sp.sortAsc = !sp.sortAsc; else { sp.sortK = th.dataset.k; sp.sortAsc = ["model", "ttft", "total"].includes(th.dataset.k); } renderSpeed(); });
 addEventListener("resize", () => { if (S.view === "quality") renderScatter(aggregate().rows); });
 
+function fillJudge() {
+  const cur = S.qa.judge, opts = [...new Set([cur, ...S.models].filter(Boolean))];
+  $("#qjudge").innerHTML = opts.map((m) => `<option value="${esc(m)}"${m === cur ? " selected" : ""}>${esc(m)}</option>`).join("");
+}
+async function setJudge(j) {
+  try {
+    await apiPut("/judge", { judge: j });
+    S.qa.judge = j; $("#base").textContent = `${S.baseTxt} · judge ${j}`; renderQuality();
+  } catch (e) { alert(e.message); fillJudge(); }
+}
 (async () => {
   try {
     const [d, qt] = await Promise.all([api("/models").then((r) => r.json()), api("/quality/tasks").then((r) => r.json())]);
     if (d.error) throw new Error(d.error);
-    S.models = d.models; $("#base").textContent = `${d.base} · ${d.models.length} models · judge ${qt.judge}` + (qt.race ? "" : " · race detector off") + (d.warnings?.length ? " · ⚠ " + d.warnings.join("; ") : "");
-    S.qa.tasks = qt.tasks; S.qa.judge = qt.judge;
+    S.models = d.models; S.baseTxt = `${d.base} · ${d.models.length} models` + (qt.race ? "" : " · race detector off") + (d.warnings?.length ? " · ⚠ " + d.warnings.join("; ") : "");
+    $("#base").textContent = `${S.baseTxt} · judge ${qt.judge}`;
+    S.qa.tasks = qt.tasks; S.qa.judge = qt.judge; fillJudge();
+    $("#qjudge").onchange = () => setJudge($("#qjudge").value);
     $("#prompt").value = store.get("bench.prompt") || d.prompt;
     try { JSON.parse(store.get("bench.sel") || "[]").forEach((m) => d.models.includes(m) && S.selected.add(m)); } catch {}
     let st = null; try { st = JSON.parse(store.get("bench.tasks")); } catch {}
