@@ -43,6 +43,8 @@ input[type=text], input[type=number], textarea, select {
   background: var(--page); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; width: 100%; }
 textarea { min-height: 70px; resize: vertical; font-size: 13px; }
 .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.row2 { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
+.ex { font-size: 11px; color: var(--ink-3); }
 .list { border: 1px solid var(--border); border-radius: 8px; overflow: auto; max-height: 34vh; background: var(--page); }
 .group { padding: 6px 8px 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3);
   display: flex; justify-content: space-between; position: sticky; top: 0; background: var(--page); }
@@ -217,7 +219,14 @@ td.ck, th.ck { width: 28px; text-align: center !important; }
           <button id="tAll" style="margin-left:auto">All</button><button id="tNone">None</button></div>
         <div class="list" id="tasks" style="max-height:26vh;margin-top:4px"></div>
       </div>
-      <label class="f">Judge<input id="qjudge" list="qjudgeList" placeholder="provider:model" title="Grades every answer; its own answer is the reference and the baseline"><datalist id="qjudgeList"></datalist></label>
+      <label class="f">Judge
+        <div class="row2">
+          <input type="text" id="qjudge" list="qjudgeList" placeholder="provider:model" title="Grades every answer; its own answer is the reference and the baseline">
+          <button class="btn small" id="qjudgeSave">Set</button>
+        </div>
+        <datalist id="qjudgeList"></datalist>
+        <div class="ex" id="qjudgeMsg"></div>
+      </label>
       <label class="check"><input type="checkbox" id="baseline" checked> Include the judge as baseline (reuses its reference answers)</label>
       <div class="row3" style="grid-template-columns:1fr 1fr">
         <label class="f">Parallel requests<input type="number" id="qworkers" value="6" min="1" max="24"></label>
@@ -1206,12 +1215,16 @@ function fillJudge() {
 }
 async function setJudge(j) {
   j = (j || "").trim();
-  if (!j) return;
+  const msg = $("#qjudgeMsg");
+  if (!j) { msg.textContent = "Pick or type a model, e.g. snapp:anthropic/claude-opus-5.5"; return; }
   try {
     const d = await apiPut("/judge", { judge: j });
-    S.qa.judge = d.judge || j; $("#base").textContent = `${S.baseTxt} · judge ${S.qa.judge}`; renderQuality();
-    if (d.warning) $("#qstat").textContent = "Judge set to " + S.qa.judge + " — " + d.warning;
-  } catch (e) { alert(e.message); fillJudge(); }
+    S.qa.judge = d.judge || j;
+    $("#qjudge").value = S.qa.judge;
+    $("#base").textContent = `${S.baseTxt} · judge ${S.qa.judge}`;
+    msg.textContent = d.warning ? `Saved. ${d.warning}` : "Saved.";
+    renderQuality();
+  } catch (e) { msg.textContent = "Could not set judge: " + e.message; fillJudge(); }
 }
 (async () => {
   try {
@@ -1223,6 +1236,7 @@ async function setJudge(j) {
     fillJudge();
     $("#qjudge").onchange = () => setJudge($("#qjudge").value);
     $("#qjudge").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); setJudge($("#qjudge").value); } };
+    $("#qjudgeSave").onclick = () => setJudge($("#qjudge").value);
     $("#prompt").value = store.get("bench.prompt") || d.prompt;
     try { JSON.parse(store.get("bench.sel") || "[]").forEach((m) => d.models.includes(m) && S.selected.add(m)); } catch {}
     let st = null; try { st = JSON.parse(store.get("bench.tasks")); } catch {}
