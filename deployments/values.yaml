@@ -106,10 +106,6 @@ llmbench:
       - name: snapp-fast
         rankBy: speed
         minQuality: 85
-      - name: anthro-combo
-        rankBy: overall
-        pinned: true
-        match: anthropic/
     # propose: changes wait for approval on the page; auto: applied straight to 9router.
     mode: propose
     customCombo: my-combo
