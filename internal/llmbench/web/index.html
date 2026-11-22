@@ -1085,10 +1085,11 @@ function renderAgent(a) {
       return `<li class="${cls || ""}"><span class="dot" style="background:var(${dot})" title="${h ? (h.ok ? "healthy" : esc(h.err)) : "not checked"}"></span>${esc(m)}<span class="sc">${x ? rk.col(x) : m === a.config.pinned ? "pinned" : ""}</span></li>`; };
     const how = (sp.rankBy === "speed" ? `fastest models with quality ≥ ${sp.minQuality} (% of baseline)` : sp.rankBy === "quality" ? "highest quality" : "best overall score") +
       (sp.match ? `, only models matching “${esc(sp.match)}”` : "");
-    const sub = (c.liveName ? `In 9router as <b>${esc(c.liveName)}</b>. ` : "") + (c.proposal ? `Proposal from ${fmtTime(c.proposal.at)} (${esc(c.proposal.reason)}) waiting for approval.`
+    const title = c.liveName || sp.name;
+    const sub = (c.liveName ? `Agent combo “${esc(sp.name)}”. ` : "") + (c.proposal ? `Proposal from ${fmtTime(c.proposal.at)} (${esc(c.proposal.reason)}) waiting for approval.`
       : c.missing ? "Not in 9router yet; it is created when a proposal is applied."
       : want.length && JSON.stringify(want) === JSON.stringify(now) ? "9router already matches the agent's choice." : "");
-    return `<div class="card"><div class="chead"><div><h2>${esc(sp.name)}</h2>
+    return `<div class="card"><div class="chead"><div><h2>${esc(title)}</h2>
         <div class="sub">${(sp.pinned && a.config.pinned ? `${esc(a.config.pinned.split("/").pop())} first, then ` : "")}top ${sp.size} by ${how}. Numbers show each model's ${rk.label}. ${sub}</div></div>
         ${c.proposal ? `<button class="btn small" data-apply="${ci}">Apply proposal</button>` : ""}</div>
       <div class="cols2">
@@ -1098,8 +1099,8 @@ function renderAgent(a) {
       </div></div>`;
   }).join("");
   $("#agCombos").querySelectorAll("[data-apply]").forEach((b) => b.onclick = () => {
-    const name = a.combos[b.dataset.apply].spec.name;
-    agentAction(() => apiPost("/agent/apply?combo=" + encodeURIComponent(name)), `Write the proposed models into the 9router combo "${name}" now?`);
+    const c = a.combos[b.dataset.apply], name = c.liveName || c.spec.name;
+    agentAction(() => apiPost("/agent/apply?combo=" + encodeURIComponent(c.spec.name)), `Write the proposed models into the 9router combo "${name}" now?`);
   });
 
   renderCustom(a, hmap, byModel);
@@ -1144,7 +1145,7 @@ function renderCustom(a, hmap, byModel) {
     .filter((m) => !combos.has(m)).sort();
   S.cu.options = new Set(options);
   $("#cuModels").innerHTML = options.map((m) => `<option value="${esc(m)}">`).join("");
-  $("#cuTitle").textContent = `Custom combo · ${cu.name}`;
+  $("#cuTitle").textContent = `Custom combo · ${cu.liveName && cu.liveName !== cu.name ? cu.liveName : cu.name}`;
   const dot = (m) => { const h = hmap[m]; return `<span class="dot" style="background:var(${h ? (h.ok ? "--good" : "--crit") : "--ink-3"})" title="${h ? (h.ok ? "healthy" : esc(h.err)) : "not checked"}"></span>`; };
   const sc = (m) => byModel[m] ? byModel[m].overall : "";
   $("#cuNow").innerHTML = now.length ? now.map((m) => `<li>${dot(m)}${esc(m)}<span class="sc">${sc(m)}</span></li>`).join("") : `<li>${cu.exists ? "— (empty)" : "— (not created yet; Apply creates it)"}</li>`;
