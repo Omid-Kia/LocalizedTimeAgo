@@ -1085,9 +1085,9 @@ function renderAgent(a) {
       return `<li class="${cls || ""}"><span class="dot" style="background:var(${dot})" title="${h ? (h.ok ? "healthy" : esc(h.err)) : "not checked"}"></span>${esc(m)}<span class="sc">${x ? rk.col(x) : m === a.config.pinned ? "pinned" : ""}</span></li>`; };
     const how = (sp.rankBy === "speed" ? `fastest models with quality ≥ ${sp.minQuality} (% of baseline)` : sp.rankBy === "quality" ? "highest quality" : "best overall score") +
       (sp.match ? `, only models matching “${esc(sp.match)}”` : "");
-    const sub = c.proposal ? `Proposal from ${fmtTime(c.proposal.at)} (${esc(c.proposal.reason)}) waiting for approval.`
+    const sub = (c.liveName ? `In 9router as <b>${esc(c.liveName)}</b>. ` : "") + (c.proposal ? `Proposal from ${fmtTime(c.proposal.at)} (${esc(c.proposal.reason)}) waiting for approval.`
       : c.missing ? "Not in 9router yet; it is created when a proposal is applied."
-      : want.length && JSON.stringify(want) === JSON.stringify(now) ? "9router already matches the agent's choice." : "";
+      : want.length && JSON.stringify(want) === JSON.stringify(now) ? "9router already matches the agent's choice." : "");
     return `<div class="card"><div class="chead"><div><h2>${esc(sp.name)}</h2>
         <div class="sub">${(sp.pinned && a.config.pinned ? `${esc(a.config.pinned.split("/").pop())} first, then ` : "")}top ${sp.size} by ${how}. Numbers show each model's ${rk.label}. ${sub}</div></div>
         ${c.proposal ? `<button class="btn small" data-apply="${ci}">Apply proposal</button>` : ""}</div>
@@ -1155,7 +1155,9 @@ function renderCustom(a, hmap, byModel) {
   const isDirty = JSON.stringify(d) !== S.cu.base;
   $("#cuDraftLbl").textContent = isDirty ? "Your pick · not applied yet" : "Your pick";
   $("#cuApply").disabled = !isDirty || !d.length;
-  $("#cuSub").textContent = "Your own pick of models, in the order 9router should try them. The agent never changes this combo." + (a.passwordSet ? "" : " Needs the 9router dashboard password to apply.");
+  $("#cuSub").textContent = "Your own pick of models, in the order 9router should try them. The agent never changes this combo." +
+    (a.passwordSet ? "" : " Needs the 9router dashboard password to apply.") +
+    (cu.liveName && cu.liveName !== cu.name ? ` In 9router as “${cu.liveName}”.` : "");
   $("#cuDraft").querySelectorAll("button[data-act]").forEach((b) => b.onclick = () => {
     const i = +b.dataset.i, x = S.cu.draft;
     if (b.dataset.act === "rm") x.splice(i, 1);

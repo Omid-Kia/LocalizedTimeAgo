@@ -722,27 +722,117 @@ func (a *Agent) reconcile(ctx context.Context, reason string) error {
 		return nil
 	}
 	var errs []error
+	list, err := a.admin.Combos(ctx)
+	if err != nil {
+		return err
+	}
+	used := map[string]bool{}
 	for _, spec := range a.cfg.Combos {
-		if err := a.reconcileCombo(ctx, spec, r, h, reason); err != nil {
+		if err := a.reconcileCombo(ctx, spec, list, used, r, h, reason); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", spec.Name, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
+// comboRef remembers which 9router combo a managed combo (an agent spec or the custom one) maps to. A rename in
+// the dashboard keeps the combo's id, so the agent still finds it after the user renames it.
+type comboRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// matchCombo picks the 9router combo that backs a managed combo out of the list. The exact name wins, then the
+// combo remembered by id (a rename keeps the id), then the combo that still holds the lineup we wrote.
+func matchCombo(list []Combo, name, savedID string, lineup []string, used map[string]bool) *Combo {
+	for i := range list {
+		if list[i].Name == name && !used[list[i].ID] {
+			return &list[i]
+		}
+	}
+	if savedID != "" && !used[savedID] {
+		for i := range list {
+			if list[i].ID == savedID {
+				return &list[i]
+			}
+		}
+	}
+	best, bestScore := -1, 0
+	for i := range list {
+		if used[list[i].ID] {
+			continue
+		}
+		if n := overlap(lineup, list[i].Models); n > bestScore {
+			best, bestScore = i, n
+		}
+	}
+	if best < 0 {
+		return nil
+	}
+	return &list[best]
+}
+
+// overlap counts the models two lists share.
+func overlap(x, y []string) int {
+	n := 0
+	for _, m := range x {
+		if slices.Contains(y, m) {
+			n++
+		}
+	}
+	return n
+}
+
+// resolveCombo returns the 9router combo a managed combo name maps to, remembering it so a rename is found the
+// next time. It reports an error when the combos cannot be listed.
+func (a *Agent) resolveCombo(ctx context.Context, list []Combo, name string, used map[string]bool) (*Combo, error) {
+	var ref comboRef
+	a.load(ctx, "combo:"+name, &ref)
+	var lineup []string
+	a.load(ctx, "lineup:"+name, &lineup)
+	c := matchCombo(list, name, ref.ID, lineup, used)
+	if c == nil {
+		return nil, nil
+	}
+	used[c.ID] = true
+	if ref.ID != c.ID || ref.Name != c.Name {
+		a.save(ctx, "combo:"+name, comboRef{ID: c.ID, Name: c.Name})
+		if ref.Name != "" && ref.Name != c.Name {
+			a.record(ctx, Change{Proposal: Proposal{Combo: name, At: time.Now(),
+				Reason: "combo renamed in 9router: " + ref.Name + " → " + c.Name}, By: "user"})
+		}
+	}
+	return c, nil
+}
+
+// target is the 9router combo a managed combo name maps to right now, or nil when there is none.
+func (a *Agent) target(ctx context.Context, name string) (*Combo, error) {
+	if !a.admin.Configured() {
+		return nil, nil
+	}
+	list, err := a.admin.Combos(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return a.resolveCombo(ctx, list, name, map[string]bool{})
+}
+
 // reconcileCombo keeps one agent combo in shape. A ranking that calls for a different lineup is proposed, or
 // adopted in auto mode. Health changes are applied straight away in every mode: down members are swapped for
 // stand-ins and swapped back once they recover.
-func (a *Agent) reconcileCombo(ctx context.Context, spec ComboSpec, r Ranking, h HealthReport, reason string) error {
-	current, err := a.admin.Combo(ctx, spec.Name)
-	if errors.Is(err, errComboNotFound) {
-		current, err = &Combo{Name: spec.Name}, nil
+func (a *Agent) reconcileCombo(ctx context.Context, spec ComboSpec, list []Combo, used map[string]bool, r Ranking, h HealthReport, reason string) error {
+	var lineup []string
+	if !a.load(ctx, "lineup:"+spec.Name, &lineup) {
+		lineup = nil
 	}
+	current, err := a.resolveCombo(ctx, list, spec.Name, used)
 	if err != nil {
 		return err
 	}
-	var lineup []string
-	if !a.load(ctx, "lineup:"+spec.Name, &lineup) {
+	if current == nil {
+		current = &Combo{Name: spec.Name}
+	}
+	if lineup == nil {
 		lineup = current.Models
 		a.save(ctx, "lineup:"+spec.Name, lineup)
 	}
@@ -819,6 +909,7 @@ func (a *Agent) SetCustom(ctx context.Context, models []string) error {
 	if err := a.validateModels(ctx, models); err != nil {
 		return err
 	}
+	a.save(ctx, "lineup:"+a.cfg.Custom, models)
 	return a.write(ctx, Proposal{Combo: a.cfg.Custom, At: time.Now(), Reason: "custom combo edited", To: models}, "user")
 }
 
@@ -830,6 +921,7 @@ func (a *Agent) Cast(ctx context.Context, combo string, models []string, source 
 		if err := a.validateModels(ctx, models); err != nil {
 			return err
 		}
+		a.save(ctx, "lineup:"+combo, models)
 		return a.write(ctx, Proposal{Combo: combo, At: time.Now(), Reason: reason, To: models}, "user")
 	}
 	var spec *ComboSpec
@@ -907,10 +999,20 @@ func (a *Agent) ApplyProposal(ctx context.Context, combo string) error {
 
 // write sets a combo's models in 9router, creating the combo if needed, and records the change.
 func (a *Agent) write(ctx context.Context, p Proposal, by string) error {
-	combo, err := a.admin.EnsureCombo(ctx, p.Combo)
-	if err == nil {
-		p.From = combo.Models
-		err = a.admin.SetModels(ctx, combo.ID, p.To)
+	target, err := a.target(ctx, p.Combo)
+	if err != nil {
+		target = nil
+	}
+	if target != nil {
+		p.From = target.Models
+		err = a.admin.SetModels(ctx, target.ID, p.To)
+	} else {
+		var combo *Combo
+		combo, err = a.admin.EnsureCombo(ctx, p.Combo)
+		if err == nil {
+			p.From = combo.Models
+			err = a.admin.SetModels(ctx, combo.ID, p.To)
+		}
 	}
 	ch := Change{Proposal: p, Applied: err == nil, By: by}
 	if err != nil {
@@ -918,6 +1020,22 @@ func (a *Agent) write(ctx context.Context, p Proposal, by string) error {
 	}
 	a.record(ctx, ch)
 	return err
+}
+
+// comboModels is a combo's models, or nil when there is no combo.
+func comboModels(c *Combo) []string {
+	if c == nil {
+		return nil
+	}
+	return c.Models
+}
+
+// liveName is the name a combo has in 9router, or the configured name when there is none.
+func liveName(name string, c *Combo) string {
+	if c != nil && c.Name != "" {
+		return c.Name
+	}
+	return name
 }
 
 // Mode returns the current apply mode; the page can override the configured default.
@@ -957,24 +1075,29 @@ func (a *Agent) Status(ctx context.Context) map[string]any {
 	lastErr := a.lastErr
 	a.mu.Unlock()
 
-	var current map[string][]string
+	var list []Combo
 	var comboErr string
 	if a.admin.Configured() {
-		if list, err := a.admin.Combos(ctx); err == nil {
-			current = map[string][]string{}
-			for _, c := range list {
-				current[c.Name] = c.Models
-			}
+		if l, err := a.admin.Combos(ctx); err == nil {
+			list = l
 		} else {
 			comboErr = err.Error()
 		}
 	}
+	used := map[string]bool{}
 	combos := make([]map[string]any, 0, len(a.cfg.Combos))
 	for _, spec := range a.cfg.Combos {
 		c := map[string]any{"spec": spec}
-		if models, ok := current[spec.Name]; ok {
-			c["current"] = models
-		} else if current != nil {
+		if len(list) > 0 {
+			if t, err := a.resolveCombo(ctx, list, spec.Name, used); err == nil && t != nil {
+				c["current"] = t.Models
+				if t.Name != spec.Name {
+					c["liveName"] = t.Name
+				}
+			} else {
+				c["missing"] = true
+			}
+		} else if comboErr == "" {
 			c["missing"] = true
 		}
 		if len(r.Scores) > 0 {
@@ -1001,6 +1124,10 @@ func (a *Agent) Status(ctx context.Context) map[string]any {
 			resumable = br.RunID
 		}
 	}
+	var custom *Combo
+	if len(list) > 0 && a.cfg.Custom != "" {
+		custom, _ = a.resolveCombo(ctx, list, a.cfg.Custom, used)
+	}
 	return map[string]any{
 		"enabled": true, "config": a.cfg, "mode": a.Mode(ctx), "judge": a.engine.Judge(),
 		"schedule":      fmt.Sprintf("every %s at %02d:%02d", a.cfg.BenchDay, a.cfg.BenchHour, a.cfg.BenchMinute),
@@ -1010,7 +1137,7 @@ func (a *Agent) Status(ctx context.Context) map[string]any {
 		"progress":      progress,
 		"lastError":     lastErr,
 		"resumable":     resumable,
-		"custom":        map[string]any{"name": a.cfg.Custom, "current": current[a.cfg.Custom], "exists": current != nil && current[a.cfg.Custom] != nil},
+		"custom":        map[string]any{"name": a.cfg.Custom, "current": comboModels(custom), "liveName": liveName(a.cfg.Custom, custom), "exists": custom != nil},
 		"comboError":    comboErr,
 		"health":        h,
 		"ranking":       r,

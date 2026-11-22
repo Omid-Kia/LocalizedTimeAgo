@@ -106,6 +106,23 @@ func TestScoringConfig(t *testing.T) {
 	require.Greater(t, s2[0].Overall, s1[0].Overall, "a larger speed half-point is kinder to slow models")
 }
 
+func TestMatchComboRename(t *testing.T) {
+	list := []Combo{
+		{ID: "q", Name: "quality", Models: []string{"m2.5", "m2.5-hs", "k2"}},
+		{ID: "f", Name: "fast", Models: []string{"glm", "qwen", "m3"}},
+		{ID: "a", Name: "anthro-combo", Models: []string{"anthropic/opus"}},
+	}
+	require.Equal(t, "a", matchCombo(list, "anthro-combo", "", nil, map[string]bool{}).ID, "exact name wins")
+	require.Equal(t, "f", matchCombo(list, "snapp-fast", "f", nil, map[string]bool{}).ID,
+		"a combo renamed by the user keeps its id")
+	require.Equal(t, "q", matchCombo(list, "snapp-quality", "", []string{"opus", "m2.5", "m2.5-hs", "k2"}, map[string]bool{}).ID,
+		"a rename without a remembered id is found by the lineup it holds")
+	require.Nil(t, matchCombo(list, "my-combo", "", []string{"nothing-shared"}, map[string]bool{}), "no shared models, no match")
+	require.Nil(t, matchCombo(list, "my-combo", "", nil, map[string]bool{}), "no lineup, no match")
+	require.Nil(t, matchCombo(list, "snapp-quality", "", []string{"m2.5"}, map[string]bool{"q": true}),
+		"a combo another spec took is not taken twice")
+}
+
 func TestNextWeekly(t *testing.T) {
 	loc := time.FixedZone("TEH", 3*3600+1800)
 	from := time.Date(2026, 11, 18, 12, 0, 0, 0, loc) // Wednesday
