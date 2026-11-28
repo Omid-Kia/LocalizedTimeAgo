@@ -42,6 +42,7 @@ func init() {
 func registerCommands() {
 	rootCmd.AddCommand(serveCmd)
 	rootCmd.AddCommand(migrateCmd)
+	rootCmd.AddCommand(benchCmd)
 }
 
 func initConfig() {
