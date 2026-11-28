@@ -132,27 +132,7 @@ func (e *Engine) Run(ctx context.Context, g Grading, models, taskIDs []string, w
 			graded[fmt.Sprintf("%s|%s|%d", r.Model, r.Task, r.Rep)] = true
 		}
 	}
-	emit("phase", map[string]any{"phase": "reference", "total": len(tasks)})
-	refs := make([]*Reference, len(tasks))
-	failed := make([]bool, len(tasks))
-	pool(ctx, len(tasks), workers, func(i int) {
-		ref, err := e.reference(ctx, tasks[i], g)
-		if err != nil {
-			failed[i] = true
-			emit("warn", map[string]string{"message": fmt.Sprintf("reference for %s failed: %v", tasks[i].ID, err)})
-			return
-		}
-		refs[i] = ref
-	})
-
-	var ready []Task
-	byTask := map[string]*Reference{}
-	for i, t := range tasks {
-		if !failed[i] && (refs[i] != nil || g.Mode == GradeTests) {
-			ready = append(ready, t)
-			byTask[t.ID] = refs[i]
-		}
-	}
+	ready, byTask := e.references(ctx, tasks, g, workers, emit)
 	type cell struct {
 		model string
 		task  Task
@@ -241,17 +221,21 @@ func (e *Engine) reference(ctx context.Context, t Task, g Grading) (*Reference, 
 }
 
 func (e *Engine) evaluate(ctx context.Context, g Grading, model string, t Task, ref *Reference) QualityResult {
-	r := QualityResult{Model: model, Task: t.ID, Kind: t.Kind}
 	var a Answer
 	if ref != nil && model == ref.Model {
 		a = Answer{Content: ref.Content, Secs: ref.Secs, Tokens: ref.Tokens}
 	} else {
 		var err error
 		if a, err = e.providers.Chat(ctx, model, "", t.FullPrompt(), candidateTokens); err != nil {
-			r.Err = err.Error()
-			return r
+			return QualityResult{Model: model, Task: t.ID, Kind: t.Kind, Err: err.Error()}
 		}
 	}
+	return e.gradeAnswer(ctx, g, model, t, ref, a)
+}
+
+// gradeAnswer runs the hidden tests on an answer and, when a judge and a reference are available, has it graded.
+func (e *Engine) gradeAnswer(ctx context.Context, g Grading, model string, t Task, ref *Reference, a Answer) QualityResult {
+	r := QualityResult{Model: model, Task: t.ID, Kind: t.Kind}
 	r.OK, r.Answer, r.Secs, r.Tokens = true, a.Content, a.Secs, a.Tokens
 	r.Tests = e.runTests(ctx, t, a.Content)
 	if g.Judge != "" && ref != nil {
@@ -460,4 +444,30 @@ func pool(ctx context.Context, n, workers int, fn func(int)) {
 		}()
 	}
 	wg.Wait()
+}
+
+// references gets the reference answer of every task (see reference) and returns the tasks that can be graded:
+// those with a reference, or every task whose reference did not fail on a tests-only run.
+func (e *Engine) references(ctx context.Context, tasks []Task, g Grading, workers int, emit func(string, any)) ([]Task, map[string]*Reference) {
+	emit("phase", map[string]any{"phase": "reference", "total": len(tasks)})
+	refs := make([]*Reference, len(tasks))
+	failed := make([]bool, len(tasks))
+	pool(ctx, len(tasks), workers, func(i int) {
+		ref, err := e.reference(ctx, tasks[i], g)
+		if err != nil {
+			failed[i] = true
+			emit("warn", map[string]string{"message": fmt.Sprintf("reference for %s failed: %v", tasks[i].ID, err)})
+			return
+		}
+		refs[i] = ref
+	})
+	var ready []Task
+	byTask := map[string]*Reference{}
+	for i, t := range tasks {
+		if !failed[i] && (refs[i] != nil || g.Mode == GradeTests) {
+			ready = append(ready, t)
+			byTask[t.ID] = refs[i]
+		}
+	}
+	return ready, byTask
 }

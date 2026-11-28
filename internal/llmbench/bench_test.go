@@ -4,10 +4,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 func TestTaskHashStable(t *testing.T) {
@@ -88,4 +93,70 @@ func TestCollect(t *testing.T) {
 		require.Equal(t, candidateTokens, req.MaxTokens)
 		require.True(t, prompts[req.Messages[len(req.Messages)-1].Content], "prompt must be the task's FullPrompt")
 	}
+}
+
+// importEngine builds an engine over the given tasks with a mocked store that holds no cached references.
+func importEngine(t *testing.T, tasks []Task) *Engine {
+	t.Helper()
+	sqlDB, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherRegexp))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	mock.MatchExpectationsInOrder(false)
+	for range 8 {
+		mock.ExpectQuery(".*").WillReturnRows(sqlmock.NewRows([]string{"task_id"}))
+	}
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB, PreferSimpleProtocol: true}),
+		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	runner := NewRunner(t.Context(), "go", t.TempDir(), 2)
+	return NewEngine(NewProviders(nil), runner, NewStore(db), "snapp:judge", nil, tasks)
+}
+
+func TestRunImported(t *testing.T) {
+	hidden := "package solution\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(1, 2) != 3 {\n\t\tt.Fatal(\"wrong sum\")\n\t}\n}\n"
+	add := Task{ID: "c1", Kind: KindCode, Prompt: "write Add", Files: map[string]string{"hidden_test.go": hidden}}
+	stale := Task{ID: "c2", Kind: KindCode, Prompt: "write Sub", Files: map[string]string{"hidden_test.go": hidden}}
+	e := importEngine(t, []Task{add, stale})
+	good := "```go\npackage solution\n\nfunc Add(a, b int) int { return a + b }\n```"
+	f := BenchFile{
+		Version: BenchFileVersion,
+		Tasks:   []BenchTask{{ID: "c1", Hash: TaskHash(add)}, {ID: "c2", Hash: "stale"}, {ID: "zz", Hash: "x"}},
+		Answers: []BenchAnswer{
+			{Model: "local:m1", Task: "c1", Answer: good, Secs: 1.5, Tokens: 20},
+			{Model: "local:m1", Task: "c2", Answer: good},
+			{Model: "local:m2", Task: "c1", Err: "gateway said no"},
+			{Model: "m3", Task: "c1", Answer: good},
+		},
+	}
+	var emitted int
+	_, results, warnings := e.RunImported(t.Context(), Grading{Mode: GradeTests}, f, true, 2, func(ev string, _ any) {
+		if ev == "result" {
+			emitted++
+		}
+	})
+
+	require.Len(t, warnings, 3)
+	require.Contains(t, strings.Join(warnings, "\n"), "task c2 changed since")
+	require.Contains(t, strings.Join(warnings, "\n"), "unknown task zz")
+	require.Contains(t, strings.Join(warnings, "\n"), `"m3"`)
+	require.Len(t, results, 2)
+	require.Equal(t, 2, emitted)
+	byModel := map[string]QualityResult{}
+	for _, r := range results {
+		require.Equal(t, "c1", r.Task)
+		byModel[r.Model] = r
+	}
+	ok := byModel["local:m1"]
+	require.True(t, ok.OK)
+	require.NotNil(t, ok.Tests)
+	require.Equal(t, 1, ok.Tests.Passed, ok.Tests.Output)
+	require.NotNil(t, ok.Score)
+	require.InDelta(t, maxScore, *ok.Score, 0.001)
+	require.InDelta(t, 1.5, ok.Secs, 0.001)
+	failed := byModel["local:m2"]
+	require.False(t, failed.OK)
+	require.Equal(t, "gateway said no", failed.Err)
+	require.Nil(t, failed.Tests)
+	require.Nil(t, failed.Judge)
+	require.Nil(t, failed.Score)
 }

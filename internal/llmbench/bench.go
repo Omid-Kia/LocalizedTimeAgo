@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -88,4 +90,94 @@ func Collect(ctx context.Context, p *Providers, models []string, tasks []Task, r
 		return cmp.Or(cmp.Compare(a.Model, b.Model), cmp.Compare(a.Task, b.Task), cmp.Compare(a.Rep, b.Rep))
 	})
 	return f
+}
+
+// RunImported grades answers collected by Collect through the same path as Run: hidden tests, then the judge
+// against the reference answer. Answers to tasks the server does not know or whose prompt changed since the file
+// was made, and answers from models outside the local provider, are dropped with a warning. Failed answers are
+// kept as failed results without grading. With baseline, the configured judge's cached answers are graded too,
+// as in Run. It returns the graded tasks, the results, and the warnings.
+func (e *Engine) RunImported(ctx context.Context, g Grading, f BenchFile, baseline bool, workers int,
+	emit func(string, any)) ([]Task, []QualityResult, []string) {
+	var warnings []string
+	known := map[string]Task{}
+	for _, t := range e.RunTasks(nil, g) {
+		known[t.ID] = t
+	}
+	allTasks := map[string]bool{}
+	for _, t := range e.tasks {
+		allTasks[t.ID] = true
+	}
+	var tasks []Task
+	for _, bt := range f.Tasks {
+		t, ok := known[bt.ID]
+		switch {
+		case ok && bt.Hash == TaskHash(t):
+			tasks = append(tasks, t)
+		case ok:
+			warnings = append(warnings, fmt.Sprintf("task %s changed since the file was made; skipped", bt.ID))
+		case allTasks[bt.ID]:
+			warnings = append(warnings, fmt.Sprintf("task %s cannot be graded without a judge (%s); skipped", bt.ID, g.Reason))
+		default:
+			warnings = append(warnings, fmt.Sprintf("unknown task %s; skipped", bt.ID))
+		}
+	}
+	ready, byTask := e.references(ctx, tasks, g, workers, emit)
+	readyByID := map[string]Task{}
+	for _, t := range ready {
+		readyByID[t.ID] = t
+	}
+
+	type cell struct {
+		task   Task
+		answer BenchAnswer
+		judge  bool
+	}
+	var cells []cell
+	foreign := map[string]bool{}
+	for _, a := range f.Answers {
+		if !strings.HasPrefix(a.Model, LocalProvider+":") {
+			if !foreign[a.Model] {
+				foreign[a.Model] = true
+				warnings = append(warnings, fmt.Sprintf("model %q is not a %s: model; its answers were skipped", a.Model, LocalProvider))
+			}
+			continue
+		}
+		if t, ok := readyByID[a.Task]; ok {
+			cells = append(cells, cell{task: t, answer: a})
+		}
+	}
+	if judge := e.Judge(); baseline {
+		for _, t := range ready {
+			if ref := byTask[t.ID]; ref != nil && ref.Model == judge {
+				cells = append(cells, cell{task: t, answer: BenchAnswer{Model: judge, Task: t.ID}, judge: true})
+			}
+		}
+	}
+	emit("phase", map[string]any{"phase": "evaluate", "total": len(cells)})
+
+	var mu sync.Mutex
+	results := make([]QualityResult, 0, len(cells))
+	pool(ctx, len(cells), workers, func(i int) {
+		c, ref := cells[i], byTask[cells[i].task.ID]
+		var r QualityResult
+		switch {
+		case c.judge:
+			r = e.gradeAnswer(ctx, g, c.answer.Model, c.task, ref, Answer{Content: ref.Content, Secs: ref.Secs, Tokens: ref.Tokens})
+		case c.answer.Err != "":
+			r = QualityResult{Model: c.answer.Model, Task: c.task.ID, Kind: c.task.Kind, Err: c.answer.Err}
+		default:
+			a := Answer{Content: c.answer.Answer, Secs: c.answer.Secs, Tokens: c.answer.Tokens}
+			r = e.gradeAnswer(ctx, g, c.answer.Model, c.task, ref, a)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		r.Rep = c.answer.Rep
+		mu.Lock()
+		results = append(results, r)
+		mu.Unlock()
+		emit("result", r)
+	})
+	return ready, results, warnings
 }
