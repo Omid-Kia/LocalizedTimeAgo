@@ -39,3 +39,13 @@ func TestUploadBench(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, gotBaseline)
 }
+
+func TestUploadBenchErrorInBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("   \n" + `{"error":"none of the answers could be graded","warnings":["task x changed"]}`))
+	}))
+	defer srv.Close()
+	_, err := uploadBench(t.Context(), srv.URL, "t", []byte(`{}`), true)
+	require.ErrorContains(t, err, "none of the answers could be graded")
+	require.ErrorContains(t, err, "task x changed")
+}

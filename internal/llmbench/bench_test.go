@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -105,6 +106,9 @@ func importEngine(t *testing.T, tasks []Task) *Engine {
 	mock.MatchExpectationsInOrder(false)
 	for range 8 {
 		mock.ExpectQuery(".*").WillReturnRows(sqlmock.NewRows([]string{"task_id"}))
+		mock.ExpectBegin()
+		mock.ExpectExec(".*").WillReturnResult(sqlmock.NewResult(1, 1))
+		mock.ExpectCommit()
 	}
 	db, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB, PreferSimpleProtocol: true}),
 		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
@@ -129,10 +133,10 @@ func TestRunImported(t *testing.T) {
 			{Model: "m3", Task: "c1", Answer: good},
 		},
 	}
-	var emitted int
+	var emitted atomic.Int32
 	_, results, warnings := e.RunImported(t.Context(), Grading{Mode: GradeTests}, f, true, 2, func(ev string, _ any) {
 		if ev == "result" {
-			emitted++
+			emitted.Add(1)
 		}
 	})
 
@@ -141,7 +145,7 @@ func TestRunImported(t *testing.T) {
 	require.Contains(t, strings.Join(warnings, "\n"), "unknown task zz")
 	require.Contains(t, strings.Join(warnings, "\n"), `"m3"`)
 	require.Len(t, results, 2)
-	require.Equal(t, 2, emitted)
+	require.Equal(t, int32(2), emitted.Load())
 	byModel := map[string]QualityResult{}
 	for _, r := range results {
 		require.Equal(t, "c1", r.Task)
@@ -160,4 +164,50 @@ func TestRunImported(t *testing.T) {
 	require.Nil(t, failed.Tests)
 	require.Nil(t, failed.Judge)
 	require.Nil(t, failed.Score)
+}
+
+func TestRunImportedWarnsAboutAnswersWithoutTask(t *testing.T) {
+	add := Task{ID: "c1", Kind: KindCode, Prompt: "write Add", Files: map[string]string{"hidden_test.go": "package solution\n"}}
+	e := importEngine(t, []Task{add})
+	f := BenchFile{Version: BenchFileVersion, Tasks: []BenchTask{{ID: "c1", Hash: TaskHash(add)}},
+		Answers: []BenchAnswer{{Model: "local:m1", Task: "c9", Answer: "x"}, {Model: "local:m1", Task: "c9", Rep: 1, Answer: "x"}}}
+	_, results, warnings := e.RunImported(t.Context(), Grading{Mode: GradeTests}, f, false, 2, func(string, any) {})
+	require.Empty(t, results)
+	require.Equal(t, []string{"answers to task c9 were skipped: the file does not list that task"}, warnings)
+}
+
+func TestRunImportedWarnsWhenReferenceFails(t *testing.T) {
+	task := Task{ID: "j1", Kind: KindJudge, Prompt: "explain"}
+	e := importEngine(t, []Task{task}) // no providers: the judge cannot write the reference
+	f := BenchFile{Version: BenchFileVersion, Tasks: []BenchTask{{ID: "j1", Hash: TaskHash(task)}},
+		Answers: []BenchAnswer{{Model: "local:m1", Task: "j1", Answer: "x"}}}
+	_, results, warnings := e.RunImported(t.Context(), Grading{Mode: GradeJudge, Judge: "snapp:judge"}, f, false, 2, func(string, any) {})
+	require.Empty(t, results)
+	require.Len(t, warnings, 1)
+	require.Contains(t, warnings[0], "reference for j1 failed")
+}
+
+// TestRunImportedJudge grades with a judge: the judge writes the reference, grades the local answer, and its own
+// answer is added as the baseline.
+func TestRunImportedJudge(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]any{
+			"content": `{"score": 8, "reasoning": "solid", "checklist": []}`}}}})
+	}))
+	t.Cleanup(srv.Close)
+	task := Task{ID: "j1", Kind: KindJudge, Prompt: "explain"}
+	e := importEngine(t, []Task{task})
+	e.providers = NewProviders([]Provider{{Name: "snapp", BaseURL: srv.URL, APIKey: "k"}})
+	f := BenchFile{Version: BenchFileVersion, Tasks: []BenchTask{{ID: "j1", Hash: TaskHash(task)}},
+		Answers: []BenchAnswer{{Model: "local:m1", Task: "j1", Answer: "channels pass values"}}}
+	_, results, warnings := e.RunImported(t.Context(), Grading{Mode: GradeJudge, Judge: "snapp:judge"}, f, true, 2, func(string, any) {})
+	require.Empty(t, warnings)
+	require.Len(t, results, 2)
+	for _, r := range results {
+		require.True(t, r.OK, r.Model)
+		require.NotNil(t, r.Judge, r.Model)
+		require.InDelta(t, 8, *r.Score, 0.001, r.Model)
+	}
+	models := []string{results[0].Model, results[1].Model}
+	require.ElementsMatch(t, []string{"local:m1", "snapp:judge"}, models)
 }

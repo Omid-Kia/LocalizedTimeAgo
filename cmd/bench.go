@@ -196,7 +196,7 @@ func uploadBench(ctx context.Context, server, token string, body []byte, baselin
 	req.Header.Set(llmbench.TokenHeader, token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return importResponse{}, fmt.Errorf("upload: %w", err)
+		return importResponse{}, fmt.Errorf("upload: %w (if the server got the file it may still grade and store the run; check the Quality history before re-uploading)", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
@@ -207,7 +207,7 @@ func uploadBench(ctx context.Context, server, token string, body []byte, baselin
 	if jerr := json.Unmarshal(raw, &out); jerr != nil && resp.StatusCode < http.StatusBadRequest {
 		return importResponse{}, fmt.Errorf("decode reply: %w", jerr)
 	}
-	if resp.StatusCode >= http.StatusBadRequest {
+	if resp.StatusCode >= http.StatusBadRequest || out.Error != "" {
 		msg := out.Error
 		if msg == "" {
 			msg = strings.TrimSpace(string(raw))

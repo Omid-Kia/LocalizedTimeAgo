@@ -36,6 +36,9 @@ const (
 	modelsTimeout = 20 * time.Second
 )
 
+// importHeartbeat is how often a running import writes a space to keep proxies from closing the idle request.
+var importHeartbeat = heartbeat
+
 //go:embed web/index.html
 var page []byte
 
@@ -656,6 +659,10 @@ func (h *Handler) qualityImport(c echo.Context) error {
 	ctx, done := h.runContext(c, RunQuality)
 	defer done()
 
+	// Grading takes minutes and sends nothing meanwhile, which proxies treat as an idle request and close. From
+	// here on the reply is 200 with spaces written every importHeartbeat ahead of the JSON (leading whitespace is
+	// valid JSON); a failure after this point is reported in the body's "error" field.
+	reply := startHeartbeat(c, importHeartbeat)
 	g := h.engine.ChooseGrading(ctx)
 	baseline := c.QueryParam("baseline") != "0"
 	tasks, results, warnings := h.engine.RunImported(ctx, g, f, baseline, maxWorkers, func(string, any) {})
@@ -663,7 +670,7 @@ func (h *Handler) qualityImport(c echo.Context) error {
 		warnings = []string{}
 	}
 	if len(results) == 0 {
-		return c.JSON(http.StatusBadRequest, map[string]any{"error": "none of the answers could be graded", "warnings": warnings})
+		return reply(map[string]any{"error": "none of the answers could be graded", "warnings": warnings})
 	}
 	repeats := 1
 	for _, a := range f.Answers {
@@ -679,7 +686,7 @@ func (h *Handler) qualityImport(c echo.Context) error {
 	store := context.WithoutCancel(ctx)
 	id, err := h.store.StartRun(store, RunQuality, summary, settings)
 	if err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return reply(map[string]any{"error": err.Error(), "warnings": warnings})
 	}
 	for _, r := range results {
 		if err := h.store.AddResult(store, id, r); err != nil {
@@ -690,5 +697,46 @@ func (h *Handler) qualityImport(c echo.Context) error {
 	if err := h.store.FinishRun(store, id, status, summary); err != nil {
 		logrus.WithError(err).Error("llmbench: finish imported run")
 	}
-	return c.JSON(http.StatusOK, map[string]any{"id": id, "grading": g, "answers": len(results), "status": status, "warnings": warnings})
+	return reply(map[string]any{"id": id, "grading": g, "answers": len(results), "status": status, "warnings": warnings})
+}
+
+// startHeartbeat commits a 200 JSON reply and writes a space every interval until the returned function writes
+// the final body. Writes after the client is gone are ignored, so the caller still finishes and saves its work.
+func startHeartbeat(c echo.Context, interval time.Duration) func(body any) error {
+	w := c.Response()
+	w.Header().Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	w.WriteHeader(http.StatusOK)
+	var mu sync.Mutex
+	write := func(b []byte) {
+		mu.Lock()
+		defer mu.Unlock()
+		_, _ = w.Write(b)
+		w.Flush()
+	}
+	write([]byte(" "))
+	stop := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-t.C:
+				write([]byte(" "))
+			case <-stop:
+				return
+			}
+		}
+	}()
+	return func(body any) error {
+		close(stop)
+		<-stopped
+		b, err := json.Marshal(body)
+		if err != nil {
+			return fmt.Errorf("encode import reply: %w", err)
+		}
+		write(b)
+		return nil
+	}
 }

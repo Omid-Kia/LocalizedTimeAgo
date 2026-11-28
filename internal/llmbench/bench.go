@@ -122,7 +122,15 @@ func (e *Engine) RunImported(ctx context.Context, g Grading, f BenchFile, baseli
 			warnings = append(warnings, fmt.Sprintf("unknown task %s; skipped", bt.ID))
 		}
 	}
-	ready, byTask := e.references(ctx, tasks, g, workers, emit)
+	var warnMu sync.Mutex
+	ready, byTask := e.references(ctx, tasks, g, workers, func(ev string, data any) {
+		if m, ok := data.(map[string]string); ev == "warn" && ok {
+			warnMu.Lock()
+			warnings = append(warnings, m["message"])
+			warnMu.Unlock()
+		}
+		emit(ev, data)
+	})
 	readyByID := map[string]Task{}
 	for _, t := range ready {
 		readyByID[t.ID] = t
@@ -132,6 +140,10 @@ func (e *Engine) RunImported(ctx context.Context, g Grading, f BenchFile, baseli
 		task   Task
 		answer BenchAnswer
 		judge  bool
+	}
+	listed := map[string]bool{}
+	for _, bt := range f.Tasks {
+		listed[bt.ID] = true
 	}
 	var cells []cell
 	foreign := map[string]bool{}
@@ -145,6 +157,9 @@ func (e *Engine) RunImported(ctx context.Context, g Grading, f BenchFile, baseli
 		}
 		if t, ok := readyByID[a.Task]; ok {
 			cells = append(cells, cell{task: t, answer: a})
+		} else if !listed[a.Task] {
+			listed[a.Task] = true
+			warnings = append(warnings, fmt.Sprintf("answers to task %s were skipped: the file does not list that task", a.Task))
 		}
 	}
 	if judge := e.Judge(); baseline {

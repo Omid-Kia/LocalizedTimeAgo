@@ -1,7 +1,4 @@
-
-// isLocal reports whether a model was benchmarked on someone's machine and imported (`onboarding bench`).
-const isLocal = (m) => m.startsWith("local:");
-const localTag = (m) => isLocal(m) ? ` <span class="tag-local" title="Answers collected locally with onboarding bench and graded here; not routable">local</span>` : "";<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -612,6 +609,10 @@ function startSpeed() {
 const shortErr = (e) => { const t = String(e || ""), m = [...t.matchAll(/"message\\?":\\?"([^"\\]+)/g)].pop(); return (m ? m[1] : t).slice(0, 160); };
 // isRef reports whether a model is the run's baseline: the judge, or the best model standing in for it.
 const isRef = (m) => m === (S.qa.base || S.qa.judge);
+
+// isLocal reports whether a model was benchmarked on someone's machine and imported (`onboarding bench`).
+const isLocal = (m) => m.startsWith("local:");
+const localTag = (m) => isLocal(m) ? ` <span class="tag-local" title="Answers collected locally with onboarding bench and graded here; not routable">local</span>` : "";
 // gradingNote explains a run that was not graded by the configured judge.
 function gradingNote(g) {
   if (!g || !g.mode || g.mode === "judge") return "";
@@ -710,10 +711,11 @@ function aggregate(results = S.qa.results, c = SCORE) {
     if (r.judge?.score != null) { a.js += r.judge.score; a.jn++; }
   }
   const all = Object.values(by).map((a) => {
+    // Imported (local:) answers were timed on the uploader's network, so their time says nothing about the server.
     const lists = Object.values(a.tasks), sds = lists.map(stdev).filter((x) => x != null);
     return { ...a, n: lists.reduce((acc, x) => acc + x.length, 0), avg: mean(lists.map(mean)), sum: 0,
       sd: sds.length ? mean(sds) : null, success: a.attempts ? (a.attempts - a.fails) / a.attempts : 0,
-      tokAvg: mean(a.tokens), secMed: median(a.secs), tests: a.tt ? a.tp / a.tt : null, javg: a.jn ? a.js / a.jn : null };
+      tokAvg: mean(a.tokens), secMed: isLocal(a.model) ? null : median(a.secs), tests: a.tt ? a.tp / a.tt : null, javg: a.jn ? a.js / a.jn : null };
   });
   const ref = all.find((a) => a.model === S.qa.judge && a.avg != null) ||
     (all.filter((a) => a.avg > 0).length > 1 ? all.reduce((b, a) => (a.avg != null && (b == null || a.avg > b.avg) ? a : b), null) : null);

@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/labstack/echo/v4"
@@ -127,4 +129,46 @@ func TestImportOK(t *testing.T) {
 	require.NotEmpty(t, out.ID)
 	require.Equal(t, 1, out.Answers)
 	require.Equal(t, GradeTests, out.Grading.Mode)
+}
+
+func TestPageStartsWithDoctype(t *testing.T) {
+	s := string(page)
+	require.True(t, strings.HasPrefix(s, "<!doctype html>"), "page must start with the doctype, got %q", s[:min(len(s), 60)])
+	script := strings.Index(s, "<script>")
+	require.Positive(t, script)
+	require.Greater(t, strings.Index(s, "const localTag"), script, "localTag must be defined inside the page script")
+}
+
+// TestImportHeartbeat checks that a slow import keeps the connection alive with whitespace before its JSON reply.
+func TestImportHeartbeat(t *testing.T) {
+	old := importHeartbeat
+	importHeartbeat = 20 * time.Millisecond
+	t.Cleanup(func() { importHeartbeat = old })
+	e, h := importHandler(t)
+	f := codeTaskFile(t, h)
+	f.Answers[0] = BenchAnswer{Model: "local:m1", Task: f.Tasks[0].ID, Answer: "```go\npackage solution\n```"}
+	rec := postImport(t, e, importToken, f)
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	require.True(t, strings.HasPrefix(body, " "), "expected heartbeat whitespace before the reply")
+	var out struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(body)), &out))
+	require.NotEmpty(t, out.ID)
+}
+
+// TestImportNothingGradable reports the failure in the body once grading has started.
+func TestImportNothingGradable(t *testing.T) {
+	e, h := importHandler(t)
+	f := codeTaskFile(t, h)
+	f.Tasks[0].Hash = "stale"
+	rec := postImport(t, e, importToken, f)
+	var out struct {
+		Error    string   `json:"error"`
+		Warnings []string `json:"warnings"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(rec.Body.String())), &out))
+	require.Contains(t, out.Error, "none of the answers could be graded")
+	require.NotEmpty(t, out.Warnings)
 }
