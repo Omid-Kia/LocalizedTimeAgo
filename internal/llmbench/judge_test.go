@@ -61,7 +61,7 @@ func putJudge(t *testing.T, e *echo.Echo, judge string) *httptest.ResponseRecord
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPut, Path+"/api/judge", strings.NewReader(`{"judge":"`+judge+`"}`))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(tokenHeader, "0123456789abcdef")
+	req.Header.Set(TokenHeader, "0123456789abcdef")
 	e.ServeHTTP(rec, req)
 	return rec
 }
@@ -99,7 +99,7 @@ func TestJudgeModelsIncludeHiddenProvider(t *testing.T) {
 	e, _ := judgeHandler(t, "snapp/anthropic/claude-opus-5.5")
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, Path+"/api/quality/tasks", nil)
-	req.Header.Set(tokenHeader, "0123456789abcdef")
+	req.Header.Set(TokenHeader, "0123456789abcdef")
 	e.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
 	var out struct {

@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -24,7 +25,9 @@ import (
 const Path = "/bench"
 
 const (
-	tokenHeader   = "X-Bench-Token"
+	// TokenHeader carries the access token on API requests; a token query parameter works too.
+	TokenHeader   = "X-Bench-Token"
+	maxImportBody = 32 << 20
 	heartbeat     = 10 * time.Second
 	maxModels     = 60
 	maxWorkers    = 16
@@ -125,6 +128,7 @@ func (h *Handler) Register(e *echo.Echo) {
 	g.GET("/quality/history", h.history(RunQuality))
 	g.GET("/quality/history/:id", h.runData(RunQuality))
 	g.GET("/quality/run", h.qualityRun)
+	g.POST("/quality/import", h.qualityImport)
 	g.GET("/scoring", h.scoringGet)
 	g.PUT("/scoring", h.scoringPut)
 	g.GET("/agent", h.agentStatus)
@@ -277,7 +281,7 @@ func (h *Handler) auth(next echo.HandlerFunc) echo.HandlerFunc {
 		if h.cfg.AuthOff {
 			return next(c)
 		}
-		tok := c.Request().Header.Get(tokenHeader)
+		tok := c.Request().Header.Get(TokenHeader)
 		if tok == "" {
 			tok = c.QueryParam("token")
 		}
@@ -624,4 +628,67 @@ func contains(xs []string, x string) bool {
 		}
 	}
 	return false
+}
+
+// qualityImport grades answers collected outside the server by `bench run` and stores them as a quality run.
+// They go through the same grading as a normal run, so imported models compare directly with routed ones.
+func (h *Handler) qualityImport(c echo.Context) error {
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, maxImportBody)
+	var f BenchFile
+	if err := json.NewDecoder(c.Request().Body).Decode(&f); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return c.JSON(http.StatusRequestEntityTooLarge, map[string]string{"error": "bench file is larger than 32 MiB"})
+		}
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid bench file: " + err.Error()})
+	}
+	if f.Version != BenchFileVersion {
+		return c.JSON(http.StatusBadRequest, map[string]string{
+			"error": fmt.Sprintf("unsupported bench file version %d (this server reads version %d)", f.Version, BenchFileVersion)})
+	}
+	if len(f.Answers) == 0 {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "bench file has no answers"})
+	}
+	if !h.engine.TryLock() {
+		return c.JSON(http.StatusConflict, map[string]string{"error": "a quality run is already in progress"})
+	}
+	defer h.engine.Unlock()
+	ctx, done := h.runContext(c, RunQuality)
+	defer done()
+
+	g := h.engine.ChooseGrading(ctx)
+	baseline := c.QueryParam("baseline") != "0"
+	tasks, results, warnings := h.engine.RunImported(ctx, g, f, baseline, maxWorkers, func(string, any) {})
+	if warnings == nil {
+		warnings = []string{}
+	}
+	if len(results) == 0 {
+		return c.JSON(http.StatusBadRequest, map[string]any{"error": "none of the answers could be graded", "warnings": warnings})
+	}
+	repeats := 1
+	for _, a := range f.Answers {
+		repeats = max(repeats, a.Rep+1)
+	}
+	models := map[string]bool{}
+	for _, r := range results {
+		models[r.Model] = true
+	}
+	settings := map[string]any{"at": time.Now().Format(time.DateTime), "judge": g.Judge, "grading": g, "race": h.runner.Race(),
+		"repeats": repeats, "tasks": tasks, "source": "import", "createdAt": f.CreatedAt, "warnings": warnings}
+	summary := map[string]any{"models": len(models), "tasks": len(tasks), "repeats": repeats, "answers": len(results)}
+	store := context.WithoutCancel(ctx)
+	id, err := h.store.StartRun(store, RunQuality, summary, settings)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
+	for _, r := range results {
+		if err := h.store.AddResult(store, id, r); err != nil {
+			logrus.WithError(err).Error("llmbench: save imported result")
+		}
+	}
+	status := finalStatus(ctx)
+	if err := h.store.FinishRun(store, id, status, summary); err != nil {
+		logrus.WithError(err).Error("llmbench: finish imported run")
+	}
+	return c.JSON(http.StatusOK, map[string]any{"id": id, "grading": g, "answers": len(results), "status": status, "warnings": warnings})
 }

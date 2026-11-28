@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -108,7 +109,7 @@ func importEngine(t *testing.T, tasks []Task) *Engine {
 	db, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB, PreferSimpleProtocol: true}),
 		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
-	runner := NewRunner(t.Context(), "go", t.TempDir(), 2)
+	runner := NewRunner(t.Context(), "go", os.TempDir(), 2)
 	return NewEngine(NewProviders(nil), runner, NewStore(db), "snapp:judge", nil, tasks)
 }
 

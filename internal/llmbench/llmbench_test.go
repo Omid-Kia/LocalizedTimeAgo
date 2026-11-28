@@ -233,7 +233,7 @@ func TestAuth(t *testing.T) {
 	for _, tok := range []string{"", "wrong"} {
 		rec = httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, Path+"/api/quality/tasks", nil)
-		req.Header.Set(tokenHeader, tok)
+		req.Header.Set(TokenHeader, tok)
 		e.ServeHTTP(rec, req)
 		require.Equal(t, http.StatusUnauthorized, rec.Code)
 	}
