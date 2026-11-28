@@ -675,7 +675,7 @@ func (h *Handler) qualityImport(c echo.Context) error {
 	}
 	settings := map[string]any{"at": time.Now().Format(time.DateTime), "judge": g.Judge, "grading": g, "race": h.runner.Race(),
 		"repeats": repeats, "tasks": tasks, "source": "import", "createdAt": f.CreatedAt, "warnings": warnings}
-	summary := map[string]any{"models": len(models), "tasks": len(tasks), "repeats": repeats, "answers": len(results)}
+	summary := map[string]any{"models": len(models), "tasks": len(tasks), "repeats": repeats, "answers": len(results), "source": "import"}
 	store := context.WithoutCancel(ctx)
 	id, err := h.store.StartRun(store, RunQuality, summary, settings)
 	if err != nil {

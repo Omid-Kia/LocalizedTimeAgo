@@ -1,4 +1,7 @@
-<!doctype html>
+
+// isLocal reports whether a model was benchmarked on someone's machine and imported (`onboarding bench`).
+const isLocal = (m) => m.startsWith("local:");
+const localTag = (m) => isLocal(m) ? ` <span class="tag-local" title="Answers collected locally with onboarding bench and graded here; not routable">local</span>` : "";<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -53,6 +56,7 @@ textarea { min-height: 70px; resize: vertical; font-size: 13px; }
 .m:hover { background: var(--surface-2); }
 .m span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .m .kind { margin-left: auto; font-size: 11px; color: var(--ink-3); }
+.tag-local { font-size: 10px; padding: 0 5px; margin-left: 4px; border-radius: 6px; border: 1px solid var(--border); color: var(--ink-3); vertical-align: 1px; }
 .links { display: flex; gap: 10px; font-size: 12px; align-items: center; }
 .links button { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0; }
 .check { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--ink-2); }
@@ -735,7 +739,7 @@ function renderBoard(all) {
   const f = (v) => v == null ? "–" : Math.round(v);
   $("#boardEmpty").style.display = list.length ? "none" : "block";
   $("#board").innerHTML = !list.length ? "" : `<thead><tr><th class="ck"></th><th>#</th><th class="bm">Model</th><th>Overall</th><th>Quality</th><th>Reliability</th><th>Speed</th><th>Token use</th><th>Tokens/answer</th><th>Time/answer</th><th>API errors</th><th>Spread</th></tr></thead><tbody>` +
-    list.map((a, i) => `<tr class="${isRef(a.model) ? "ref" : ""}" data-i="${i}"><td class="ck">${castBox("quality", a.model)}</td><td>${i + 1}</td><td class="bm" title="${esc(a.model)}">${esc(a.model)}${isRef(a.model) ? " ★" : ""}</td>
+    list.map((a, i) => `<tr class="${isRef(a.model) ? "ref" : ""}" data-i="${i}"><td class="ck">${castBox("quality", a.model)}</td><td>${i + 1}</td><td class="bm" title="${esc(a.model)}">${esc(a.model)}${isRef(a.model) ? " ★" : ""}${localTag(a.model)}</td>
       <td class="ov">${a.overall == null ? `<span class="pill" title="Every answer failed with an API error, so there is nothing to score.">no answers</span>` : `<span class="ovbar"><span style="width:${a.overall}%"></span></span><b>${a.overall}</b>`}</td>
       <td>${f(a.parts.q)}</td><td>${f(a.parts.r)}</td><td>${f(a.parts.s)}</td><td>${f(a.parts.t)}</td>
       <td>${a.tokAvg == null ? "–" : Math.round(a.tokAvg)}</td><td>${a.secMed == null ? "–" : a.secMed.toFixed(1) + "s"}</td>
@@ -900,14 +904,14 @@ function startQuality() {
 async function loadQualityHistory() {
   const h = await (await api("/quality/history")).json();
   $("#scRun").innerHTML = `<option value="">Sample models</option>` + h.filter((x) => x.answers || x.status === "done").map((x) => `<option value="${x.id}">${x.at} · ${x.models} models${x.agent ? " · agent" : ""}</option>`).join("");
-  $("#qhist").innerHTML = `<option value="">—</option>` + h.map((x) => `<option value="${x.id}">${x.at} · ${x.models} models · ${x.tasks} tasks${x.repeats > 1 ? " · ×" + x.repeats : ""}${x.agent ? " · agent" : ""}${x.answers ? " · " + x.answers + " answers" : ""}${STATUS_LABEL[x.status] || ""}</option>`).join("");
+  $("#qhist").innerHTML = `<option value="">—</option>` + h.map((x) => `<option value="${x.id}">${x.at} · ${x.models} models · ${x.tasks} tasks${x.repeats > 1 ? " · ×" + x.repeats : ""}${x.agent ? " · agent" : ""}${x.source === "import" ? " · imported" : ""}${x.answers ? " · " + x.answers + " answers" : ""}${STATUS_LABEL[x.status] || ""}</option>`).join("");
 }
 async function openQualityRun(id) {
   const d = await (await api("/quality/history/" + id)).json(); if (d.error) return;
   const qa = S.qa; $("#qhist").value = id; qa.results = d.results; qa.total = d.results.length; qa.sel = null;
   qa.runTasks = d.tasks.map((t) => qa.tasks.find((x) => x.id === t.id) || t);
   $("#detail").classList.add("hidden"); $("#qprog").style.width = "100%";
-  $("#qstat").textContent = `Viewing saved run ${d.at} · judge ${d.judge}` + (d.repeats > 1 ? ` · ${d.repeats} repeats per task` : "") + (STATUS_LABEL[d.status] || ""); $("#qelapsed").textContent = ""; renderGrading($("#qgrade"), d.grading); renderSkipped($("#qskip"), d.skipped); renderQuality();
+  $("#qstat").textContent = `Viewing saved run ${d.at} · judge ${d.judge}` + (d.repeats > 1 ? ` · ${d.repeats} repeats per task` : "") + (d.source === "import" ? " · imported from a local bench" : "") + (STATUS_LABEL[d.status] || ""); $("#qelapsed").textContent = ""; renderGrading($("#qgrade"), d.grading); renderSkipped($("#qskip"), d.skipped); renderQuality();
 }
 
 /* ---------- scoring ---------- */
